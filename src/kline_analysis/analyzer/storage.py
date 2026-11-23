@@ -20,12 +20,13 @@
   try/commit/except rollback 包裹批量写入。
 - 查询返回 ``sqlite3.Row``（dict-like），由调用方按需转换。
 """
+
 from __future__ import annotations
 
 import json
 import sqlite3
 from collections.abc import Sequence
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -173,8 +174,7 @@ class PatternStore:
         """
         for table, column, col_def in _MIGRATIONS:
             existing = {
-                row["name"]
-                for row in self._conn.execute(f"PRAGMA table_info({table})").fetchall()
+                row["name"] for row in self._conn.execute(f"PRAGMA table_info({table})").fetchall()
             }
             if column not in existing:
                 self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {col_def}")
@@ -389,7 +389,7 @@ class PatternStore:
             signal_count: 本次生成信号数。
             run_time: 运行时间（默认当前 UTC）。
         """
-        ts = (run_time or datetime.now(timezone.utc)).isoformat()
+        ts = (run_time or datetime.now(UTC)).isoformat()
         self._conn.execute(
             """
             INSERT OR IGNORE INTO runs
@@ -443,7 +443,7 @@ class PatternStore:
                     first_seen_index=r.first_seen_index,
                 )
             if bar_count is not None:
-                ts = datetime.now(timezone.utc).isoformat()
+                ts = datetime.now(UTC).isoformat()
                 self._conn.execute(
                     """
                     INSERT OR IGNORE INTO runs
@@ -452,10 +452,15 @@ class PatternStore:
                     VALUES (?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
-                        symbol, timeframe, bar_count, ts, config_hash,
+                        symbol,
+                        timeframe,
+                        bar_count,
+                        ts,
+                        config_hash,
                         # P1-4: pattern_count 记录本次识别总数（非实际写入数），
                         # 元数据应反映"本次运行识别了多少形态"，而非存储副作用。
-                        len(results), 0,
+                        len(results),
+                        0,
                     ),
                 )
             self._conn.commit()
@@ -588,10 +593,7 @@ class PatternStore:
         Returns:
             ``sqlite3.Row`` 列表，按 ``run_time`` 降序排列（最新在前）。
         """
-        sql = (
-            "SELECT * FROM runs WHERE symbol=? AND timeframe=? "
-            "ORDER BY run_time DESC"
-        )
+        sql = "SELECT * FROM runs WHERE symbol=? AND timeframe=? ORDER BY run_time DESC"
         params: list[Any] = [symbol, timeframe]
         if limit is not None:
             sql += " LIMIT ?"

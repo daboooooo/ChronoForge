@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from kline_analysis.marketdata.bar_array import BarArray
 from kline_analysis.marketdata.models import Bar, Timeframe
@@ -12,7 +12,7 @@ from kline_analysis.structure.scanner import ZigZagScanner
 
 def _make_wave_bars(n: int = 50) -> BarArray:
     """构造带有明显波峰波谷的 K 线序列。"""
-    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, tzinfo=UTC)
     bars = []
     for i in range(n):
         # 正弦波：每 10 根一个完整周期
@@ -71,15 +71,22 @@ class TestZigZagScanner:
         构造 10 根 K 线,峰值在 i=7,order=4 (effective_order=3):末段 3 根(i=7,8,9)中 i=7 是峰,
         i=7+3=10 >= n=10,故右侧不足 3 根,应标记 TENTATIVE。
         """
-        base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        base = datetime(2026, 1, 1, tzinfo=UTC)
         prices = [100, 101, 102, 103, 104, 105, 106, 107, 106, 105]
-        bars = BarArray.from_bars([
-            Bar(
-                timestamp=base + timedelta(hours=i),
-                open=p, high=p + 1, low=p - 1, close=p, volume=1000,
-                timeframe=Timeframe.H1,
-            ) for i, p in enumerate(prices)
-        ])
+        bars = BarArray.from_bars(
+            [
+                Bar(
+                    timestamp=base + timedelta(hours=i),
+                    open=p,
+                    high=p + 1,
+                    low=p - 1,
+                    close=p,
+                    volume=1000,
+                    timeframe=Timeframe.H1,
+                )
+                for i, p in enumerate(prices)
+            ]
+        )
         scanner = ZigZagScanner(is_realtime=True)
         # order=4 -> effective_order=3
         points = scanner.scan(bars, order=4)

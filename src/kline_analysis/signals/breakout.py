@@ -167,14 +167,10 @@ class BreakoutConfirmator(BreakoutConfirmatorProtocol):
         denom = abs(breakout_level) if breakout_level != 0 else 0.0
         if is_short:
             close_crosses = post_close < breakout_level
-            breakout_magnitude_pct = (
-                (breakout_level - post_close) / denom if denom > 0 else 0.0
-            )
+            breakout_magnitude_pct = (breakout_level - post_close) / denom if denom > 0 else 0.0
         else:
             close_crosses = post_close > breakout_level
-            breakout_magnitude_pct = (
-                (post_close - breakout_level) / denom if denom > 0 else 0.0
-            )
+            breakout_magnitude_pct = (post_close - breakout_level) / denom if denom > 0 else 0.0
         breakout_magnitude_pct = max(0.0, breakout_magnitude_pct)
 
         # 2. 幅度达标（高波动按 ATR 归一化放宽）
@@ -184,27 +180,16 @@ class BreakoutConfirmator(BreakoutConfirmatorProtocol):
         magnitude_ok = breakout_magnitude_pct >= magnitude_threshold
 
         # 3. 3 日原则：突破后 hold_days 内未重新走回形态内
-        three_day_holds = self._check_holds(
-            bars, post_start, breakout_level, is_short
-        )
+        three_day_holds = self._check_holds(bars, post_start, breakout_level, is_short)
 
         # 4. 量能配合
-        volume_confirms = self._check_volume(
-            bars, post_start, is_short, profile
-        )
+        volume_confirms = self._check_volume(bars, post_start, is_short, profile)
 
-        confirmed = (
-            close_crosses
-            and magnitude_ok
-            and three_day_holds
-            and volume_confirms
-        )
+        confirmed = close_crosses and magnitude_ok and three_day_holds and volume_confirms
 
         # confirmation_index：3 日原则确认时刻（post_start + hold_days - 1）
         # 仅在 three_day_holds=True 时有效（3 日原则检查完成且通过）
-        confirmation_index = (
-            post_start + self._hold_days - 1 if three_day_holds else None
-        )
+        confirmation_index = post_start + self._hold_days - 1 if three_day_holds else None
 
         return ConfirmationResult(
             confirmed=confirmed,

@@ -122,9 +122,7 @@ class HeadShoulderRecognizer(PatternRecognizer):
         # 降为 O(log n) 定位 + 区间切片）
         st_idx = [p.index for p in same_type_points]
         # 颈线候选：与 head/肩相反侧的极点（顶取谷 HL/LL，底取峰 HH/LH）
-        neck_types = (
-            (PoleType.HL, PoleType.LL) if self.is_top else (PoleType.HH, PoleType.LH)
-        )
+        neck_types = (PoleType.HL, PoleType.LL) if self.is_top else (PoleType.HH, PoleType.LH)
         neck_points = [p for p in points if p.pole_type in neck_types]
         neck_idx = [p.index for p in neck_points]
 
@@ -155,7 +153,12 @@ class HeadShoulderRecognizer(PatternRecognizer):
                 avg_amp = 0.0
             shoulder_threshold = avg_amp * SHOULDER_DIFF_RATIO
             pats = self._try_build(
-                ctx, region, same_type_points, st_idx, neck_points, neck_idx,
+                ctx,
+                region,
+                same_type_points,
+                st_idx,
+                neck_points,
+                neck_idx,
                 shoulder_threshold,
             )
             patterns.extend(pats)
@@ -208,13 +211,23 @@ class HeadShoulderRecognizer(PatternRecognizer):
         候选。单头区域（is_complex=False）与区域构建等价，不回退。
         """
         patterns = self._build_for_region(
-            ctx, region, same_type_points, st_idx, neck_points, neck_idx,
+            ctx,
+            region,
+            same_type_points,
+            st_idx,
+            neck_points,
+            neck_idx,
             shoulder_threshold,
         )
         if not patterns and region.is_complex:
             single = _HeadRegion([region.main], self.is_top)
             patterns = self._build_for_region(
-                ctx, single, same_type_points, st_idx, neck_points, neck_idx,
+                ctx,
+                single,
+                same_type_points,
+                st_idx,
+                neck_points,
+                neck_idx,
                 shoulder_threshold,
             )
         return patterns
@@ -273,7 +286,10 @@ class HeadShoulderRecognizer(PatternRecognizer):
                 continue
             # 右肩右侧破坏检查（对齐 v1:915-921）
             if self._has_breaking_right(
-                candidate, same_type_points, st_idx, cfg.hs_shoulder_check_span,
+                candidate,
+                same_type_points,
+                st_idx,
+                cfg.hs_shoulder_check_span,
             ):
                 continue
             right_shoulders.append(candidate)
@@ -294,11 +310,14 @@ class HeadShoulderRecognizer(PatternRecognizer):
                     continue
                 # 左肩左侧破坏检查（对齐 v1:948-954）
                 if self._has_breaking_left(
-                    candidate, same_type_points, st_idx, cfg.hs_shoulder_check_span,
+                    candidate,
+                    same_type_points,
+                    st_idx,
+                    cfg.hs_shoulder_check_span,
                 ):
                     continue
                 # prominence 候选级检查：与头几乎等高的候选实为头部成分
-                #（三重顶边缘），跳过继续找更远的左肩
+                # （三重顶边缘），跳过继续找更远的左肩
                 if not self._is_shoulder_lower_than_head(head, candidate):
                     continue
                 sym = self._symmetry_score(region.center, candidate.index, right.index)
@@ -321,7 +340,8 @@ class HeadShoulderRecognizer(PatternRecognizer):
             mid_hi = bisect_left(st_idx, right.index)
             if region.is_complex:
                 mid_points = [
-                    p for p in same_type_points[mid_lo:mid_hi]
+                    p
+                    for p in same_type_points[mid_lo:mid_hi]
                     if not (region.start_idx <= p.index <= region.end_idx)
                 ]
             else:
@@ -331,8 +351,14 @@ class HeadShoulderRecognizer(PatternRecognizer):
 
             # 4. 构建形态（对称性已在左肩搜索中通过）
             pat = self._build_pattern(
-                ctx, region, left_shoulder, right, mid_points, left_symmetry,
-                neck_points, neck_idx,
+                ctx,
+                region,
+                left_shoulder,
+                right,
+                mid_points,
+                left_symmetry,
+                neck_points,
+                neck_idx,
             )
             patterns.append(pat)
 
@@ -423,10 +449,16 @@ class HeadShoulderRecognizer(PatternRecognizer):
             neck_b = (left.pole + right.pole) / 2.0
         else:
             left_neck = self._find_neck_point(
-                neck_points, neck_idx, left.index, region.start_idx,
+                neck_points,
+                neck_idx,
+                left.index,
+                region.start_idx,
             )
             right_neck = self._find_neck_point(
-                neck_points, neck_idx, region.end_idx, right.index,
+                neck_points,
+                neck_idx,
+                region.end_idx,
+                right.index,
             )
             if left_neck is not None and right_neck is not None:
                 neck_k, neck_b = line_through(left_neck, right_neck)
@@ -444,9 +476,8 @@ class HeadShoulderRecognizer(PatternRecognizer):
         ls_span = max(region.start_idx - left.index, 1)
         rs_span = max(right.index - region.end_idx, 1)
         ls_vol = segment_volume_sum(bars, left.index, region.start_idx) / ls_span
-        head_vol = (
-            segment_volume_sum(bars, region.start_idx - 1, region.end_idx + 1)
-            / (region.end_idx - region.start_idx + 3)
+        head_vol = segment_volume_sum(bars, region.start_idx - 1, region.end_idx + 1) / (
+            region.end_idx - region.start_idx + 3
         )
         rs_vol = segment_volume_sum(bars, region.end_idx, right.index) / rs_span
 

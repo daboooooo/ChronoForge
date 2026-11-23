@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import FrozenInstanceError
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -43,18 +43,13 @@ class MockDataSource:
         start: datetime,
         end: datetime,
     ) -> BarArray:
-        filtered = [
-            b for b in self._bars
-            if start <= b.timestamp < end
-        ]
+        filtered = [b for b in self._bars if start <= b.timestamp < end]
         return BarArray.from_bars(filtered)
 
     def list_symbols(self, market: Market) -> list[str]:
         return ["TEST"]
 
-    def fetch_corporate_actions(
-        self, symbol: str, start: datetime, end: datetime
-    ) -> list:
+    def fetch_corporate_actions(self, symbol: str, start: datetime, end: datetime) -> list:
         return []
 
 
@@ -72,7 +67,7 @@ def _make_synthetic_bars(
 
     使用正弦波 + 趋势模拟价格运动，确保 ZigZag 能识别反转点。
     """
-    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, tzinfo=UTC)
     bars: list[Bar] = []
     for i in range(n):
         ts = base + timedelta(hours=i)
@@ -279,8 +274,8 @@ class TestPipelineRun:
     def test_run_empty_bars_returns_empty_result(self):
         """空 K 线序列返回空 AnalysisResult。"""
         pipeline = _build_pipeline([])
-        start = datetime(2026, 1, 1, tzinfo=timezone.utc)
-        end = datetime(2026, 1, 2, tzinfo=timezone.utc)
+        start = datetime(2026, 1, 1, tzinfo=UTC)
+        end = datetime(2026, 1, 2, tzinfo=UTC)
         result = pipeline.run("TEST", Timeframe.H1, start, end)
         assert len(result.bars) == 0
         assert result.patterns == []
@@ -428,12 +423,8 @@ class TestRealtimeMode:
         result = pipeline.run("TEST", Timeframe.H1, start, end)
 
         # 收集 tentative 与非 tentative 形态类型
-        tentative_types = {
-            p.type for p in result.patterns if p.has_tentative_points
-        }
-        non_tentative_types = {
-            p.type for p in result.patterns if not p.has_tentative_points
-        }
+        tentative_types = {p.type for p in result.patterns if p.has_tentative_points}
+        non_tentative_types = {p.type for p in result.patterns if not p.has_tentative_points}
 
         # 实时模式下，SignalGenerator 过滤 has_tentative_points=True 的形态，
         # 因此每个信号的 pattern_type 必须存在对应的非 tentative 形态实例。

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import numpy as np
 import pytest
@@ -13,7 +13,7 @@ from kline_analysis.marketdata.models import Bar, Timeframe
 
 
 def _make_bars(n: int = 20, base_price: float = 100.0) -> BarArray:
-    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, tzinfo=UTC)
     bars = []
     price = base_price
     for i in range(n):
@@ -161,12 +161,16 @@ class TestATRCaching:
         atr = ATR(period=14)
         result1 = atr.compute(bars)
         # append 创建新 BarArray 实例
-        from datetime import datetime, timezone
+        from datetime import datetime
 
         new_bar = Bar(
-            timestamp=datetime(2026, 1, 22, tzinfo=timezone.utc),
-            open=120, high=125, low=115, close=121,
-            volume=1000, timeframe=Timeframe.H1,
+            timestamp=datetime(2026, 1, 22, tzinfo=UTC),
+            open=120,
+            high=125,
+            low=115,
+            close=121,
+            volume=1000,
+            timeframe=Timeframe.H1,
         )
         bars2 = bars.append(new_bar)
         result2 = atr.compute(bars2)

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import numpy as np
 import pytest
@@ -38,7 +38,7 @@ def _make_confirmed_bars(n: int = 30) -> BarArray:
 
     同时为 idx 21 起的 K 线提供足够量能（向下突破不强制量能，但保持数据合理）。
     """
-    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, tzinfo=UTC)
     bars: list[Bar] = []
     for i in range(n):
         ts = base + timedelta(hours=i)
@@ -65,7 +65,7 @@ def _make_confirmed_bars(n: int = 30) -> BarArray:
 
 def _make_unconfirmed_bars(n: int = 30) -> BarArray:
     """构造未突破的 K 线序列：价格始终在颈线 105 之上。"""
-    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, tzinfo=UTC)
     bars: list[Bar] = []
     for i in range(n):
         ts = base + timedelta(hours=i)
@@ -217,7 +217,9 @@ class TestGenerateBasic:
         bars = _make_confirmed_bars()
         bundle = _make_bundle(30)
         p1 = _make_top_pattern(end_index=20, neckline=105.0, pattern_type="head_shoulder_top")
-        p2 = _make_top_pattern(end_index=20, neckline=105.0, total_score=0.80, pattern_type="double_top")
+        p2 = _make_top_pattern(
+            end_index=20, neckline=105.0, total_score=0.80, pattern_type="double_top"
+        )
         signals = generator.generate([p1, p2], bundle, bars, crypto_profile)
         assert len(signals) == 2
 
@@ -232,9 +234,7 @@ class TestTentativeFilter:
         """has_tentative_points=True 的形态不产生信号（无条件过滤）。"""
         bars = _make_confirmed_bars()
         bundle = _make_bundle(30)
-        pattern = _make_top_pattern(
-            end_index=20, neckline=105.0, has_tentative=True
-        )
+        pattern = _make_top_pattern(end_index=20, neckline=105.0, has_tentative=True)
         signals = generator.generate([pattern], bundle, bars, crypto_profile)
         assert signals == []
 
@@ -242,9 +242,7 @@ class TestTentativeFilter:
         """has_tentative_points=False 的形态仍可产生信号。"""
         bars = _make_confirmed_bars()
         bundle = _make_bundle(30)
-        pattern = _make_top_pattern(
-            end_index=20, neckline=105.0, has_tentative=False
-        )
+        pattern = _make_top_pattern(end_index=20, neckline=105.0, has_tentative=False)
         signals = generator.generate([pattern], bundle, bars, crypto_profile)
         assert len(signals) == 1
 
@@ -252,15 +250,11 @@ class TestTentativeFilter:
         """混合 tentative 与非 tentative 形态，仅非 tentative 产生信号。"""
         bars = _make_confirmed_bars()
         bundle = _make_bundle(30)
-        p_tentative = _make_top_pattern(
-            end_index=20, neckline=105.0, has_tentative=True
-        )
+        p_tentative = _make_top_pattern(end_index=20, neckline=105.0, has_tentative=True)
         p_confirmed = _make_top_pattern(
             end_index=20, neckline=105.0, has_tentative=False, pattern_type="double_top"
         )
-        signals = generator.generate(
-            [p_tentative, p_confirmed], bundle, bars, crypto_profile
-        )
+        signals = generator.generate([p_tentative, p_confirmed], bundle, bars, crypto_profile)
         assert len(signals) == 1
         assert signals[0].pattern_type == "double_top"
 
@@ -327,7 +321,7 @@ class TestSignalFields:
         """PatternDirection.LONG → SignalDirection.LONG。"""
         # 构造向上突破的 K 线序列
         # P0-C: post_start = end_index(20) + order(5) + 1 = 26
-        base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        base = datetime(2026, 1, 1, tzinfo=UTC)
         bars_list: list[Bar] = []
         for i in range(30):
             ts = base + timedelta(hours=i)
@@ -406,8 +400,12 @@ class TestGenerateCombined:
         """多个同方向信号组合为一个 CombinedSignal。"""
         bars = _make_confirmed_bars()
         bundle = _make_bundle(30)
-        p1 = _make_top_pattern(end_index=20, neckline=105.0, total_score=0.72, pattern_type="head_shoulder_top")
-        p2 = _make_top_pattern(end_index=20, neckline=105.0, total_score=0.65, pattern_type="double_top")
+        p1 = _make_top_pattern(
+            end_index=20, neckline=105.0, total_score=0.72, pattern_type="head_shoulder_top"
+        )
+        p2 = _make_top_pattern(
+            end_index=20, neckline=105.0, total_score=0.65, pattern_type="double_top"
+        )
         combined = generator.generate_combined([p1, p2], bundle, bars, crypto_profile)
         # 两个 SHORT 信号应组合为一个 SHORT CombinedSignal
         assert len(combined) == 1
@@ -457,7 +455,7 @@ def _make_vegas_bundle(n: int = 200) -> tuple[BarArray, IndicatorBundle]:
     仅用于"不崩溃 + 字段正确"类断言。真实 Vegas 在持续上涨趋势下
     不一定产生 A/B/C 信号（需突破/回踩/交叉触发条件）。
     """
-    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, tzinfo=UTC)
     bars_list: list[Bar] = []
     for i in range(n):
         ts = base + timedelta(hours=i)
@@ -497,7 +495,7 @@ def _make_synthetic_vegas_bundle(
     """
     from kline_analysis.indicators.vegas import VegasChannelResult
 
-    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, tzinfo=UTC)
     n = len(closes)
     bars_list = [
         Bar(
@@ -595,15 +593,14 @@ class TestPhase2VegasIntegration:
         gen = SignalGenerator(
             confirmator=BreakoutConfirmator(),
             combiner=SignalCombiner(),
-            vegas_generator=VegasSignalGenerator(
-                config=VegasSignalConfig(min_score=0.0)
-            ),
+            vegas_generator=VegasSignalGenerator(config=VegasSignalConfig(min_score=0.0)),
         )
         signals = gen.generate([], bundle, bars, crypto_profile)
         # 至少有 Vegas 信号
-        assert any(s.source in (
-            SignalSource.VEGAS_A, SignalSource.VEGAS_B, SignalSource.VEGAS_C
-        ) for s in signals)
+        assert any(
+            s.source in (SignalSource.VEGAS_A, SignalSource.VEGAS_B, SignalSource.VEGAS_C)
+            for s in signals
+        )
 
     def test_no_vegas_generator_no_vegas_signals(self, crypto_profile):
         """未注入 vegas_generator 时不产出 Vegas 信号（向后兼容）。"""
@@ -628,15 +625,16 @@ class TestPhase2ResonanceScore:
         gen = SignalGenerator(
             confirmator=BreakoutConfirmator(),
             combiner=SignalCombiner(),
-            vegas_generator=VegasSignalGenerator(
-                config=VegasSignalConfig(min_score=0.0)
-            ),
+            vegas_generator=VegasSignalGenerator(config=VegasSignalConfig(min_score=0.0)),
         )
         # 不传 resonance_score，使用默认值
         signals_default = gen.generate([], bundle, bars, crypto_profile)
         # 显式传 0.5
         signals_explicit = gen.generate(
-            [], bundle, bars, crypto_profile,
+            [],
+            bundle,
+            bars,
+            crypto_profile,
             resonance_score=0.5,
         )
         # 两者的 Vegas 信号分数应一致
@@ -653,16 +651,20 @@ class TestPhase2ResonanceScore:
         gen = SignalGenerator(
             confirmator=BreakoutConfirmator(),
             combiner=SignalCombiner(),
-            vegas_generator=VegasSignalGenerator(
-                config=VegasSignalConfig(min_score=0.0)
-            ),
+            vegas_generator=VegasSignalGenerator(config=VegasSignalConfig(min_score=0.0)),
         )
         signals_low = gen.generate(
-            [], bundle, bars, crypto_profile,
+            [],
+            bundle,
+            bars,
+            crypto_profile,
             resonance_score=0.0,
         )
         signals_high = gen.generate(
-            [], bundle, bars, crypto_profile,
+            [],
+            bundle,
+            bars,
+            crypto_profile,
             resonance_score=1.0,
         )
         # 取相同 index 的 Vegas 信号比较（resonance 权重 20%，0→1 差 20 分）
@@ -700,7 +702,7 @@ class TestPhase2FalseBreakoutIntegration:
         不注入检测器应产生信号，注入后应被过滤。
         P0-C: post_start = end_index(20) + order(5) + 1 = 26
         """
-        base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        base = datetime(2026, 1, 1, tzinfo=UTC)
         bars_list: list[Bar] = []
         for i in range(35):
             ts = base + timedelta(hours=i)
@@ -742,9 +744,7 @@ class TestPhase2FalseBreakoutIntegration:
             combiner=SignalCombiner(),
             false_breakout_detector=FalseBreakoutDetector(detection_window=5),
         )
-        signals_with_fbd = gen_with_fbd.generate(
-            [pattern], bundle, bars, crypto_profile
-        )
+        signals_with_fbd = gen_with_fbd.generate([pattern], bundle, bars, crypto_profile)
         assert signals_with_fbd == [], "假突破检测命中时应过滤信号"
 
 
@@ -789,9 +789,7 @@ class TestPhase2StateManagerIntegration:
         assert len(sigs1) == 1
         assert len(sigs2) == 1
 
-    def test_confirmed_pattern_transitions_to_triggered(
-        self, crypto_profile
-    ):
+    def test_confirmed_pattern_transitions_to_triggered(self, crypto_profile):
         """确认通过的形态迁移至 TRIGGERED。"""
         mgr = PatternStateManager()
         gen = SignalGenerator(
@@ -812,7 +810,7 @@ class TestPhase2StateManagerIntegration:
         """假突破检测命中时形态迁移至 FAILED。"""
         # 构造假突破场景：idx 26 跌破，idx 30 回到颈线之上
         # P0-C: post_start = end_index(20) + order(5) + 1 = 26
-        base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        base = datetime(2026, 1, 1, tzinfo=UTC)
         bars_list: list[Bar] = []
         for i in range(35):
             ts = base + timedelta(hours=i)
@@ -877,7 +875,7 @@ class TestPhase2StateManagerIntegration:
         """已 FAILED 的形态在后续 generate() 中被跳过。"""
         # 构造假突破场景
         # P0-C: post_start = end_index(20) + order(5) + 1 = 26
-        base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        base = datetime(2026, 1, 1, tzinfo=UTC)
         bars_list: list[Bar] = []
         for i in range(35):
             ts = base + timedelta(hours=i)
@@ -932,12 +930,8 @@ class TestPhase2StateManagerIntegration:
         )
         bars = _make_confirmed_bars()
         bundle = _make_bundle(30)
-        p1 = _make_top_pattern(
-            end_index=20, neckline=105.0, pattern_type="head_shoulder_top"
-        )
-        p2 = _make_top_pattern(
-            end_index=20, neckline=105.0, pattern_type="double_top"
-        )
+        p1 = _make_top_pattern(end_index=20, neckline=105.0, pattern_type="head_shoulder_top")
+        p2 = _make_top_pattern(end_index=20, neckline=105.0, pattern_type="double_top")
 
         # p1 触发，p2 未处理
         sigs = gen.generate([p1], bundle, bars, crypto_profile)
@@ -1001,9 +995,7 @@ class TestSignalTiming:
         bundle = _make_bundle(30)
         pattern = _make_top_pattern(end_index=20, neckline=105.0)
         pattern_zero_order = replace(pattern, order=0)
-        signals = generator.generate(
-            [pattern_zero_order], bundle, bars, crypto_profile
-        )
+        signals = generator.generate([pattern_zero_order], bundle, bars, crypto_profile)
         assert len(signals) == 1
         assert signals[0].index == 20 + 0 + 1  # 21
 

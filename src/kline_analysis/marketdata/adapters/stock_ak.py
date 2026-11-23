@@ -10,7 +10,7 @@ akshare 复权数据通过 ``adjust`` 参数内置（默认前复权 qfq），
 from __future__ import annotations
 
 import math
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from ...exceptions import DataFetchError
@@ -106,7 +106,7 @@ class AkShareAdapter:
             # akshare 列名：日期/开盘/收盘/最高/最低/成交量
             date_str = str(row.get("日期", ""))
             try:
-                ts = datetime.strptime(date_str, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+                ts = datetime.strptime(date_str, "%Y-%m-%d").replace(tzinfo=UTC)
             except ValueError:
                 # 非法日期格式跳过
                 continue
@@ -116,10 +116,7 @@ class AkShareAdapter:
             c = row.get("收盘")
             v = row.get("成交量", 0)
             # 过滤 None/NaN/Inf（与 CryptoAdapter/YFinanceAdapter 一致）
-            if any(
-                x is None or not math.isfinite(float(x))
-                for x in (o, h, low, c)
-            ):
+            if any(x is None or not math.isfinite(float(x)) for x in (o, h, low, c)):
                 continue
             v_f = float(v) if v is not None and math.isfinite(float(v)) else 0.0
             bars.append(

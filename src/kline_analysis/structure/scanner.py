@@ -10,11 +10,16 @@ Phase 2：极值扫描热路径使用 numba JIT 加速（可选依赖，不可�
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from ..exceptions import ConfigError
 from ..marketdata.bar_array import BarArray
 from ._numba import _scan_extrema
 from .models import PointStatus, PoleType, ReversalPoint
 from .protocols import ZigZagScannerProtocol
+
+if TYPE_CHECKING:
+    import numpy as np
 
 
 class ZigZagScanner(ZigZagScannerProtocol):
@@ -44,8 +49,7 @@ class ZigZagScanner(ZigZagScannerProtocol):
         """
         if order < 1:
             raise ConfigError(
-                f"ZigZag order must be >= 1, got {order} "
-                "(order=0 would mark every bar as extremum)"
+                f"ZigZag order must be >= 1, got {order} (order=0 would mark every bar as extremum)"
             )
 
         # 对齐 v1 语义：v1 的 argrelextrema 使用 order - 1 作为窗口半径
@@ -76,9 +80,7 @@ class ZigZagScanner(ZigZagScannerProtocol):
             prev_idx, prev_price, prev_is_peak = alternated[-1]
             if is_peak == prev_is_peak:
                 # 同类型，保留更极端的
-                if (is_peak and price > prev_price) or (
-                    not is_peak and price < prev_price
-                ):
+                if (is_peak and price > prev_price) or (not is_peak and price < prev_price):
                     alternated[-1] = (idx, price, is_peak)
             else:
                 alternated.append((idx, price, is_peak))
@@ -119,9 +121,7 @@ class ZigZagScanner(ZigZagScannerProtocol):
         return result
 
     @staticmethod
-    def _calc_body(
-        idx: int, is_peak: bool, opens: "np.ndarray", closes: "np.ndarray"
-    ) -> float:
+    def _calc_body(idx: int, is_peak: bool, opens: np.ndarray, closes: np.ndarray) -> float:
         """计算反转点的 body 值（对齐 v1_legacy ``pole_body`` 语义）。
 
         - peak：取 K 线实体上沿 ``max(open, close)``

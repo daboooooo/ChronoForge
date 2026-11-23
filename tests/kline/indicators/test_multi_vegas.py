@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import numpy as np
 
@@ -22,7 +22,7 @@ from kline_analysis.marketdata.models import Bar, Timeframe
 
 def _make_bars(n: int = 400) -> BarArray:
     """构造 n 根单调上涨的 H1 K 线，确保 EMA warmup 期后非 NaN。"""
-    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, tzinfo=UTC)
     bars = []
     price = 100.0
     for i in range(n):
@@ -89,21 +89,15 @@ class TestMultiVegasChannelCompute:
         result = MultiVegasChannel().compute(bars)
         multi_res = result.metadata["result"]
         first_name = VEGAS_VARIANTS[0][0]  # "0.5x"
-        np.testing.assert_array_equal(
-            result.values, multi_res.variants[first_name].upper
-        )
+        np.testing.assert_array_equal(result.values, multi_res.variants[first_name].upper)
 
     def test_1x_matches_standalone_vegas(self):
         """1x 变体应与独立 VegasChannel(144,169) 结果一致。"""
         bars = _make_bars(400)
         standalone = VegasChannel().compute(bars).metadata["result"]
         multi = MultiVegasChannel().compute(bars).metadata["result"]
-        np.testing.assert_allclose(
-            multi.variants["1x"].upper, standalone.upper, equal_nan=True
-        )
-        np.testing.assert_allclose(
-            multi.variants["1x"].lower, standalone.lower, equal_nan=True
-        )
+        np.testing.assert_allclose(multi.variants["1x"].upper, standalone.upper, equal_nan=True)
+        np.testing.assert_allclose(multi.variants["1x"].lower, standalone.lower, equal_nan=True)
 
     def test_empty_bars(self):
         bars = BarArray.from_bars([])

@@ -193,9 +193,7 @@ class AnalysisPipeline:
         if self._bars is None:
             from ..exceptions import AnalyzerError
 
-            raise AnalyzerError(
-                "run_incremental requires prior run() call to initialize state"
-            )
+            raise AnalyzerError("run_incremental requires prior run() call to initialize state")
         # P0-3: look-ahead 防护——拒绝未收盘 K 线。
         # 未收盘 K 线的收盘价随行情变化，包含未来数据，
         # 进入分析链路会导致信号 look-ahead bias。
@@ -203,8 +201,7 @@ class AnalysisPipeline:
             from ..exceptions import DataValidationError
 
             raise DataValidationError(
-                "run_incremental 拒绝未收盘 K 线（is_closed=False），"
-                "避免 look-ahead bias"
+                "run_incremental 拒绝未收盘 K 线（is_closed=False），避免 look-ahead bias"
             )
         self._bars = self._bars.append(bar)
         self._last_result = self._analyze(self._bars)
@@ -239,7 +236,8 @@ class AnalysisPipeline:
         reversal_points = self._scanner.scan(bars, DEFAULT_ORDER)
         segments = self._segment_builder.build(reversal_points, bars)
         envelopes = self._envelope_fitter.fit(
-            reversal_points, min_points=3,
+            reversal_points,
+            min_points=3,
         )
 
         # 3. 形态识别（dispatcher 内部按 5/9/13 三层 order 调度）
@@ -256,14 +254,10 @@ class AnalysisPipeline:
             market_profile=self._market_profile,
             max_index=max_index,
         )
-        patterns = self._dispatcher.dispatch(
-            ctx, precomputed_order=DEFAULT_ORDER
-        )
+        patterns = self._dispatcher.dispatch(ctx, precomputed_order=DEFAULT_ORDER)
 
         # 4. 信号生成
-        signals = self._signal_generator.generate(
-            patterns, indicators, bars, self._market_profile
-        )
+        signals = self._signal_generator.generate(patterns, indicators, bars, self._market_profile)
 
         return AnalysisResult(
             bars=bars,

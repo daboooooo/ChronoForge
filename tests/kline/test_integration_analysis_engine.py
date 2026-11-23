@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -62,9 +62,7 @@ class _InMemoryDataSource:
     def list_symbols(self, market: Market) -> list[str]:
         return ["TEST"]
 
-    def fetch_corporate_actions(
-        self, symbol: str, start: datetime, end: datetime
-    ) -> list:
+    def fetch_corporate_actions(self, symbol: str, start: datetime, end: datetime) -> list:
         return []
 
 
@@ -85,7 +83,7 @@ def _make_synthetic_bars(
     - 反转点之间存在段（Segment）与可能的包络线（Envelope）
     - 部分区间可能触发形态识别与突破确认
     """
-    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, tzinfo=UTC)
     bars: list[Bar] = []
     for i in range(n):
         ts = base + timedelta(hours=i)
@@ -305,9 +303,7 @@ class TestIncrementalEquivalence:
 
         # reversal_points 数量一致 + pole 值对比
         assert len(result_full.reversal_points) == len(result_inc.reversal_points)
-        for fr, ir in zip(
-            result_full.reversal_points, result_inc.reversal_points, strict=True
-        ):
+        for fr, ir in zip(result_full.reversal_points, result_inc.reversal_points, strict=True):
             assert fr.index == ir.index
             assert fr.pole == pytest.approx(ir.pole, rel=1e-9)
             assert fr.pole_type == ir.pole_type
@@ -342,8 +338,7 @@ class TestIncrementalEquivalence:
         full_ids = {s.signal_id for s in result_full.signals}
         inc_ids = {s.signal_id for s in result_inc.signals}
         assert full_ids == inc_ids, (
-            f"signal_id 集合不一致: full-only={full_ids - inc_ids}, "
-            f"inc-only={inc_ids - full_ids}"
+            f"signal_id 集合不一致: full-only={full_ids - inc_ids}, inc-only={inc_ids - full_ids}"
         )
 
 
@@ -396,16 +391,13 @@ class TestRealtimeMode:
         # 实时模式所有信号对应的形态不应含 TENTATIVE 点
         for sig in result_rt.signals:
             matching = [
-                p for p in result_rt.patterns
-                if p.type == sig.pattern_type
-                and p.end_index == sig.index - 1
+                p
+                for p in result_rt.patterns
+                if p.type == sig.pattern_type and p.end_index == sig.index - 1
             ]
             if matching:
-                assert all(
-                    not p.has_tentative_points for p in matching
-                ), (
-                    f"信号 {sig.signal_id} 对应形态含 TENTATIVE 点，"
-                    f"不应在实时模式产生信号"
+                assert all(not p.has_tentative_points for p in matching), (
+                    f"信号 {sig.signal_id} 对应形态含 TENTATIVE 点，不应在实时模式产生信号"
                 )
 
     def test_realtime_vs_historical_signals_consistent(self):
@@ -436,7 +428,10 @@ class TestRealtimeMode:
 
 
 class TestNoCircularImport:
-    """链路可运行，无循环导入（由 test_no_circular_imports.py 单独覆盖，此处仅验证端到端可运行）。"""
+    """链路可运行，无循环导入（由 test_no_circular_imports.py 单独覆盖）。
+
+    此处仅验证端到端可运行。
+    """
 
     def test_full_chain_imports_clean(self):
         """导入完整链路所需模块无循环导入错误。"""

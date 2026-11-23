@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -84,7 +84,7 @@ class TestSignal:
         assert sig.data_available_until is None
 
     def test_lookahead_audit_fields(self):
-        ts = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        ts = datetime(2026, 1, 1, tzinfo=UTC)
         sig = Signal(
             signal_id="x",
             index=0,

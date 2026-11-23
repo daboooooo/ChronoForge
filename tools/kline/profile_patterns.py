@@ -12,7 +12,7 @@ import re
 import sys
 import time
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pandas as pd
@@ -49,14 +49,18 @@ class FeatherDataSource:
         self._timeframe = TF_MAP.get(m.group("tf"), Timeframe.H1)
 
     def fetch_bars(
-        self, symbol, timeframe, start, end,
+        self,
+        symbol,
+        timeframe,
+        start,
+        end,
     ) -> BarArray:
         df = pd.read_feather(self._path)
         bars: list[Bar] = []
         for _, row in df.iterrows():
             ts = row["date"].to_pydatetime()
             if ts.tzinfo is None:
-                ts = ts.replace(tzinfo=timezone.utc)
+                ts = ts.replace(tzinfo=UTC)
             if ts < start or ts >= end:
                 continue
             bars.append(
@@ -85,8 +89,8 @@ def profile_patterns(feather_path: Path) -> None:
     ds = FeatherDataSource(feather_path)
     pipeline = create_default_pipeline(ds)
 
-    start = datetime(2000, 1, 1, tzinfo=timezone.utc)
-    end = datetime(2100, 1, 1, tzinfo=timezone.utc)
+    start = datetime(2000, 1, 1, tzinfo=UTC)
+    end = datetime(2100, 1, 1, tzinfo=UTC)
 
     # 先 run 一次初始化 numba JIT 缓存
     pipeline.run(ds._symbol, ds._timeframe, start, end)
@@ -116,9 +120,7 @@ def profile_patterns(feather_path: Path) -> None:
     for order in orders:
         points = scanner.scan(bars, order)
         segments = segment_builder.build(points, bars)
-        envelopes = envelope_fitter.fit(
-            points, window_size=DEFAULT_ENVELOPE_WINDOW, min_points=3
-        )
+        envelopes = envelope_fitter.fit(points, window_size=DEFAULT_ENVELOPE_WINDOW, min_points=3)
         if len(points) < 2:
             continue
 
@@ -157,24 +159,24 @@ def profile_patterns(feather_path: Path) -> None:
 
     total = sum(by_recognizer.values())
 
-    print(f"\n{'='*70}")
+    print(f"\n{'=' * 70}")
     print(f"File: {feather_path.name}")
-    print(f"Bars: {n}  |  Total pattern time: {total*1000:.1f} ms")
-    print(f"{'='*70}")
+    print(f"Bars: {n}  |  Total pattern time: {total * 1000:.1f} ms")
+    print(f"{'=' * 70}")
 
     print(f"\n{'--- By Order ---':^70}")
     for order in orders:
         t = by_order.get(order, 0)
-        print(f"  order={order:<3}  {t*1000:>8.1f} ms  ({t/total*100:>5.1f}%)")
+        print(f"  order={order:<3}  {t * 1000:>8.1f} ms  ({t / total * 100:>5.1f}%)")
 
     print(f"\n{'--- By Recognizer (sorted by total time) ---':^70}")
     print(f"  {'Recognizer':<28} {'Time(ms)':>10} {'%':>7} {'Count':>7}")
-    print(f"  {'-'*28} {'-'*10} {'-'*7} {'-'*7}")
+    print(f"  {'-' * 28} {'-' * 10} {'-' * 7} {'-' * 7}")
     sorted_recs = sorted(by_recognizer.items(), key=lambda x: x[1], reverse=True)
     for ptype, t in sorted_recs:
         pct = t / total * 100 if total > 0 else 0
         cnt = by_recognizer_count[ptype]
-        print(f"  {ptype:<28} {t*1000:>10.1f} {pct:>6.1f}% {cnt:>7}")
+        print(f"  {ptype:<28} {t * 1000:>10.1f} {pct:>6.1f}% {cnt:>7}")
 
     print(f"\n{'--- Top 3 Hotspots (per order) ---':^70}")
     for order in orders:
@@ -182,14 +184,12 @@ def profile_patterns(feather_path: Path) -> None:
         order_items.sort(key=lambda x: x[1], reverse=True)
         print(f"  order={order}:")
         for pt, t in order_items[:3]:
-            print(f"    {pt:<28} {t*1000:>8.1f} ms  ({pattern_counts[(order, pt)]} patterns)")
-    print(f"{'='*70}")
+            print(f"    {pt:<28} {t * 1000:>8.1f} ms  ({pattern_counts[(order, pt)]} patterns)")
+    print(f"{'=' * 70}")
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(
-        description="Profile pattern recognition time per recognizer"
-    )
+    parser = argparse.ArgumentParser(description="Profile pattern recognition time per recognizer")
     parser.add_argument(
         "--file",
         required=True,

@@ -131,9 +131,7 @@ class TrendLineBuilder(TrendLineBuilderProtocol):
         return lines
 
 
-def _make_line(
-    start: ReversalPoint, end: ReversalPoint, direction: str
-) -> TrendLine:
+def _make_line(start: ReversalPoint, end: ReversalPoint, direction: str) -> TrendLine:
     """由起终点构造趋势线段。
 
     Args:

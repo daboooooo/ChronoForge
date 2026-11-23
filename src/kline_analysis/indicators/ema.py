@@ -55,9 +55,7 @@ class EMA(Indicator):
 
         n = bars_len
         if n == 0:
-            result = IndicatorResult(
-                values=np.array([]), metadata={"period": self.period}
-            )
+            result = IndicatorResult(values=np.array([]), metadata={"period": self.period})
             self._cache(bars, bars_len, result)
             return result
 
@@ -78,9 +76,7 @@ class EMA(Indicator):
         self._cache(bars, bars_len, result)
         return result
 
-    def _cache(
-        self, bars: BarArray, bars_len: int, result: IndicatorResult
-    ) -> None:
+    def _cache(self, bars: BarArray, bars_len: int, result: IndicatorResult) -> None:
         """更新缓存。"""
         self._cached_bars_ref = weakref.ref(bars)
         self._cached_bars_len = bars_len

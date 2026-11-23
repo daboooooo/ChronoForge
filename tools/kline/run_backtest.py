@@ -8,6 +8,7 @@
         [--hold-bars 10] [--max-hold 20] \\
         [--output benchmark/backtest_report.json]
 """
+
 from __future__ import annotations
 
 import argparse
@@ -39,17 +40,13 @@ def _stats_to_dict(s: BacktestStats) -> dict:
         "avg_win_pct": round(s.avg_win_pct, 4),
         "avg_loss_pct": round(s.avg_loss_pct, 4),
         "profit_loss_ratio": (
-            round(s.profit_loss_ratio, 4)
-            if s.profit_loss_ratio != float("inf")
-            else None
+            round(s.profit_loss_ratio, 4) if s.profit_loss_ratio != float("inf") else None
         ),
         "expectancy": round(s.expectancy, 4),
     }
 
 
-def run_backtest_for_file(
-    json_path: Path, hold_bars: int = 10, max_hold: int = 20
-) -> dict:
+def run_backtest_for_file(json_path: Path, hold_bars: int = 10, max_hold: int = 20) -> dict:
     """对单个 JSON 文件执行双策略回测。
 
     Args:
@@ -137,9 +134,7 @@ def _aggregate_overall(stats_list: list[dict]) -> dict | None:
         "avg_pnl_pct": round(sum(s["avg_pnl_pct"] for s in stats_list) / n, 4),
         "avg_win_pct": round(sum(s["avg_win_pct"] for s in stats_list) / n, 4),
         "avg_loss_pct": round(sum(s["avg_loss_pct"] for s in stats_list) / n, 4),
-        "profit_loss_ratio": round(
-            sum(s["profit_loss_ratio"] or 0 for s in stats_list) / n, 4
-        ),
+        "profit_loss_ratio": round(sum(s["profit_loss_ratio"] or 0 for s in stats_list) / n, 4),
     }
 
 
@@ -149,7 +144,8 @@ def main() -> int:
     parser.add_argument("--hold-bars", type=int, default=10, help="固定持有期根数")
     parser.add_argument("--max-hold", type=int, default=20, help="SL/TP 最大持有根数")
     parser.add_argument(
-        "--output", default="benchmark/backtest_report.json",
+        "--output",
+        default="benchmark/backtest_report.json",
         help="输出 JSON 路径",
     )
     args = parser.parse_args()
@@ -159,19 +155,15 @@ def main() -> int:
     json_files = [f for f in json_files if f.name != "manifest.json"]
 
     print(f"Backtesting {len(json_files)} files...")
-    results = [
-        run_backtest_for_file(f, args.hold_bars, args.max_hold) for f in json_files
-    ]
+    results = [run_backtest_for_file(f, args.hold_bars, args.max_hold) for f in json_files]
 
     # 汇总：各文件 stats 简单平均
     all_fh = [
-        r["fixed_hold"]["stats"] for r in results
+        r["fixed_hold"]["stats"]
+        for r in results
         if r.get("fixed_hold") and r["fixed_hold"].get("stats")
     ]
-    all_st = [
-        r["sl_tp"]["stats"] for r in results
-        if r.get("sl_tp") and r["sl_tp"].get("stats")
-    ]
+    all_st = [r["sl_tp"]["stats"] for r in results if r.get("sl_tp") and r["sl_tp"].get("stats")]
     # P1-7: 汇总跳过数，跳过比例过高时告警
     total_fh_skipped = sum(r.get("fh_skipped", 0) for r in results)
     total_st_skipped = sum(r.get("st_skipped", 0) for r in results)
@@ -194,12 +186,8 @@ def main() -> int:
     output_path.write_text(json.dumps(summary, indent=2, ensure_ascii=False))
     print(f"Report saved to {output_path}")
     print(f"Total signals: {summary['total_signals']}")
-    print(
-        f"FH backtested: {total_fh_backtested}, skipped: {total_fh_skipped}"
-    )
-    print(
-        f"ST backtested: {total_st_backtested}, skipped: {total_st_skipped}"
-    )
+    print(f"FH backtested: {total_fh_backtested}, skipped: {total_fh_skipped}")
+    print(f"ST backtested: {total_st_backtested}, skipped: {total_st_skipped}")
     # 跳过比例超过 20% 时告警（数据质量问题）
     total_signals = summary["total_signals"]
     if total_signals > 0:

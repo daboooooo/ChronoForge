@@ -55,7 +55,8 @@ def _scan_extrema(
     - 否则若 i 是窗口 [i-order, i+order] 内 low 的最小值（且 argmin 落在中心）→ valley
     - 窗口右侧不足 order 根时裁剪到可用范围（clip 模式），首尾各 order 根仍参与扫描
 
-    tie-breaking：窗口内多个等值最值时首个出现者胜出（由 argmax/argmin "first occurrence" 语义保证）。
+    tie-breaking：窗口内多个等值最值时首个出现者胜出
+    （由 argmax/argmin "first occurrence" 语义保证）。
 
     Args:
         highs: 最高价数组。

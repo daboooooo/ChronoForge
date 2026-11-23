@@ -64,15 +64,13 @@ def _load_fallback_module(module_name: str) -> Any:
 
     # patch.dict 保存 sys.modules 快照，退出时自动恢复；
     # patch 替换 __import__，退出时自动恢复。
-    with patch.dict(sys.modules, {}, clear=False), \
-         patch("builtins.__import__", _blocked_import):
+    with patch.dict(sys.modules, {}, clear=False), patch("builtins.__import__", _blocked_import):
         for key in keys_to_remove:
             sys.modules.pop(key, None)
         module = importlib.import_module(module_name)
         module = importlib.reload(module)
         assert module.HAS_NUMBA is False, (
-            f"{module_name} 回退加载后 HAS_NUMBA 应为 False，"
-            f"实际为 {module.HAS_NUMBA}"
+            f"{module_name} 回退加载后 HAS_NUMBA 应为 False，实际为 {module.HAS_NUMBA}"
         )
         return module
 
@@ -168,9 +166,7 @@ class TestComputeAtrWilderFallback:
 
     def test_atr_empty_input(self, indicators_fallback):
         """空输入返回空数组。"""
-        result = indicators_fallback._compute_atr_wilder(
-            np.array([], dtype=np.float64), period=14
-        )
+        result = indicators_fallback._compute_atr_wilder(np.array([], dtype=np.float64), period=14)
         assert len(result) == 0
 
     def test_atr_insufficient_data(self, indicators_fallback):
@@ -297,9 +293,7 @@ class TestScanExtremaFallback:
         """K 线数 ≤ order 时无极点（i 从 order 开始）。"""
         highs = np.array([10.0, 20.0])
         lows = np.array([5.0, 15.0])
-        idx, price, is_peak = structure_fallback._scan_extrema(
-            highs, lows, order=5, realtime=False
-        )
+        idx, price, is_peak = structure_fallback._scan_extrema(highs, lows, order=5, realtime=False)
         assert len(idx) == 0
 
     def test_scan_single_peak(self, structure_fallback):
@@ -307,9 +301,7 @@ class TestScanExtremaFallback:
         # 构造：i=2 是 [0,4] 窗口内的唯一最高点
         highs = np.array([10.0, 12.0, 20.0, 12.0, 10.0])
         lows = np.array([5.0, 7.0, 15.0, 7.0, 5.0])
-        idx, price, is_peak = structure_fallback._scan_extrema(
-            highs, lows, order=2, realtime=False
-        )
+        idx, price, is_peak = structure_fallback._scan_extrema(highs, lows, order=2, realtime=False)
         # i=2: 峰（窗口 [0,5) 内 highs[2]=20 最大且 argmax 在 center=2）
         # i=4: 谷（末段窗口 [2,5) 右侧截断，lows[4]=5 最小且 argmin 在 center=2）
         assert len(idx) == 2
@@ -324,9 +316,7 @@ class TestScanExtremaFallback:
         # 构造：i=2 是 [0,4] 窗口内的唯一最低点
         highs = np.array([20.0, 22.0, 10.0, 22.0, 20.0])
         lows = np.array([15.0, 17.0, 5.0, 17.0, 15.0])
-        idx, price, is_peak = structure_fallback._scan_extrema(
-            highs, lows, order=2, realtime=False
-        )
+        idx, price, is_peak = structure_fallback._scan_extrema(highs, lows, order=2, realtime=False)
         assert len(idx) == 1
         assert idx[0] == 2
         assert price[0] == pytest.approx(5.0)
@@ -342,9 +332,7 @@ class TestScanExtremaFallback:
         highs = np.array([10.0, 12.0, 20.0, 20.0, 12.0, 10.0])
         lows = np.array([5.0, 7.0, 15.0, 15.0, 7.0, 5.0])
         # order=2，i 从 2 开始
-        idx, price, is_peak = structure_fallback._scan_extrema(
-            highs, lows, order=2, realtime=False
-        )
+        idx, price, is_peak = structure_fallback._scan_extrema(highs, lows, order=2, realtime=False)
         # i=2: 窗口 [0,5]，highs[2]=20 是最大值，argmax 首个落在 center=2 → 峰
         # i=3: 窗口 [1,6)，highs[3]=20，但 argmax 首个在 rel=1（i=2），不在 center=2 → 跳过
         # i=5: 末段窗口 [3,6) 右侧截断，lows[5]=5 最小且 argmin 在 center=2 → 谷
@@ -364,13 +352,9 @@ class TestScanExtremaFallback:
         highs = np.array([10.0, 12.0, 15.0, 20.0, 12.0])
         lows = np.array([5.0, 7.0, 10.0, 15.0, 7.0])
         # 历史模式：i=3 扫描（末段右侧截断）
-        idx_hist, _, _ = structure_fallback._scan_extrema(
-            highs, lows, order=2, realtime=False
-        )
+        idx_hist, _, _ = structure_fallback._scan_extrema(highs, lows, order=2, realtime=False)
         # 实时模式：i=3 扫描（窗口右侧截断，上层标记 TENTATIVE）
-        idx_rt, _, _ = structure_fallback._scan_extrema(
-            highs, lows, order=2, realtime=True
-        )
+        idx_rt, _, _ = structure_fallback._scan_extrema(highs, lows, order=2, realtime=True)
         # 两种模式扫描结果一致
         assert len(idx_rt) == len(idx_hist)
 
@@ -397,9 +381,7 @@ class TestScanExtremaFallback:
         highs = np.array([5.0, 20.0, 5.0, 20.0, 5.0])
         lows = np.array([2.0, 17.0, 2.0, 17.0, 2.0])
         # order=1, i 从 1 开始
-        idx, price, is_peak = structure_fallback._scan_extrema(
-            highs, lows, order=1, realtime=False
-        )
+        idx, price, is_peak = structure_fallback._scan_extrema(highs, lows, order=1, realtime=False)
         # i=1: 窗口[0,3), highs[1]=20 最大 → 峰
         # i=2: 窗口[1,4), lows[2]=2 最小 → 谷
         # i=3: 窗口[2,5), highs[3]=20 最大 → 峰
@@ -428,6 +410,7 @@ class TestJitFallbackEquivalence:
     def jit_module(self):
         """获取 JIT 版本模块（numba 不可用时 skip）。"""
         from kline_analysis.indicators import _numba as indicators_numba
+
         if not indicators_numba.HAS_NUMBA:
             pytest.skip("numba 不可用，跳过 JIT vs 回退等价性对比")
         return indicators_numba
@@ -436,6 +419,7 @@ class TestJitFallbackEquivalence:
     def jit_structure(self):
         """获取 JIT 版本 structure._numba。"""
         from kline_analysis.structure import _numba as structure_numba
+
         if not structure_numba.HAS_NUMBA:
             pytest.skip("numba 不可用，跳过 JIT vs 回退等价性对比")
         return structure_numba
@@ -490,9 +474,7 @@ class TestJitFallbackEquivalence:
         np.testing.assert_array_equal(jit_price, fb_price)
         np.testing.assert_array_equal(jit_peak, fb_peak)
 
-    def test_scan_extrema_realtime_equivalence(
-        self, jit_structure, structure_fallback
-    ):
+    def test_scan_extrema_realtime_equivalence(self, jit_structure, structure_fallback):
         """_scan_extrema realtime=True 时 JIT 与回退一致（TENTATIVE 标记前提）。"""
         rng = np.random.default_rng(42)
         highs = rng.uniform(100, 110, size=30)
@@ -509,9 +491,7 @@ class TestJitFallbackEquivalence:
         np.testing.assert_array_equal(jit_price, fb_price)
         np.testing.assert_array_equal(jit_peak, fb_peak)
 
-    def test_scan_extrema_tie_breaking_equivalence(
-        self, jit_structure, structure_fallback
-    ):
+    def test_scan_extrema_tie_breaking_equivalence(self, jit_structure, structure_fallback):
         """tie-breaking 场景下 JIT 与回退一致。"""
         # 构造含等值最值的序列
         highs = np.array([10.0, 20.0, 20.0, 10.0, 20.0, 20.0, 10.0])

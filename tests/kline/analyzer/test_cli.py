@@ -14,7 +14,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -55,15 +55,13 @@ class _InMemoryDataSource:
     def list_symbols(self, market: Market) -> list[str]:
         return ["TEST"]
 
-    def fetch_corporate_actions(
-        self, symbol: str, start: datetime, end: datetime
-    ) -> list:
+    def fetch_corporate_actions(self, symbol: str, start: datetime, end: datetime) -> list:
         return []
 
 
 def _make_synthetic_bars(n: int = 60, base_price: float = 100.0) -> list[Bar]:
     """构造 n 根合成 K 线（与 test_pipeline.py 一致）。"""
-    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, tzinfo=UTC)
     bars: list[Bar] = []
     for i in range(n):
         ts = base + timedelta(hours=i)
@@ -172,10 +170,14 @@ class TestParseArgs:
 
     def test_start_end(self):
         """--start / --end 参数解析。"""
-        args = _parse_args([
-            "--start", "2026-01-01",
-            "--end", "2026-01-31",
-        ])
+        args = _parse_args(
+            [
+                "--start",
+                "2026-01-01",
+                "--end",
+                "2026-01-31",
+            ]
+        )
         assert args.start == "2026-01-01"
         assert args.end == "2026-01-31"
 
@@ -255,18 +257,18 @@ class TestParseDatetime:
     def test_parse_date_only(self):
         """YYYY-MM-DD 格式解析，返回 UTC 时区感知 datetime。"""
         dt = _parse_datetime("2026-01-15")
-        assert dt == datetime(2026, 1, 15, tzinfo=timezone.utc)
+        assert dt == datetime(2026, 1, 15, tzinfo=UTC)
         assert dt.tzinfo is not None
 
     def test_parse_datetime_full(self):
         """YYYY-MM-DDTHH:MM:SS 格式解析，返回 UTC 时区感知 datetime。"""
         dt = _parse_datetime("2026-01-15T10:30:00")
-        assert dt == datetime(2026, 1, 15, 10, 30, 0, tzinfo=timezone.utc)
+        assert dt == datetime(2026, 1, 15, 10, 30, 0, tzinfo=UTC)
         assert dt.tzinfo is not None
 
     def test_parse_none_with_default(self):
         """None 输入返回 default。"""
-        default = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        default = datetime(2026, 1, 1, tzinfo=UTC)
         dt = _parse_datetime(None, default=default)
         assert dt == default
 
@@ -299,8 +301,16 @@ class TestMainSuccess:
 
         # 用 create_default_pipeline 作为工厂（注入 marketdata）
         rc = main(
-            ["--symbol", "TEST", "--timeframe", "1h",
-             "--start", "2026-01-01", "--end", "2026-01-31"],
+            [
+                "--symbol",
+                "TEST",
+                "--timeframe",
+                "1h",
+                "--start",
+                "2026-01-01",
+                "--end",
+                "2026-01-31",
+            ],
             marketdata=marketdata,
         )
         assert rc == 0
@@ -311,8 +321,16 @@ class TestMainSuccess:
         marketdata = _InMemoryDataSource(bars)
 
         rc = main(
-            ["--symbol", "TEST", "--timeframe", "1h",
-             "--start", "2026-01-01", "--end", "2026-01-31"],
+            [
+                "--symbol",
+                "TEST",
+                "--timeframe",
+                "1h",
+                "--start",
+                "2026-01-01",
+                "--end",
+                "2026-01-31",
+            ],
             marketdata=marketdata,
         )
         captured = capsys.readouterr()
@@ -326,9 +344,17 @@ class TestMainSuccess:
         marketdata = _InMemoryDataSource(bars)
 
         rc = main(
-            ["--symbol", "TEST", "--timeframe", "1h",
-             "--start", "2026-01-01", "--end", "2026-01-31",
-             "--realtime"],
+            [
+                "--symbol",
+                "TEST",
+                "--timeframe",
+                "1h",
+                "--start",
+                "2026-01-01",
+                "--end",
+                "2026-01-31",
+                "--realtime",
+            ],
             marketdata=marketdata,
         )
         assert rc == 0
@@ -351,8 +377,16 @@ class TestMainFailure:
         marketdata = _InMemoryDataSource(bars)
 
         rc = main(
-            ["--symbol", "TEST", "--timeframe", "invalid",
-             "--start", "2026-01-01", "--end", "2026-01-31"],
+            [
+                "--symbol",
+                "TEST",
+                "--timeframe",
+                "invalid",
+                "--start",
+                "2026-01-01",
+                "--end",
+                "2026-01-31",
+            ],
             marketdata=marketdata,
         )
         assert rc == 1
@@ -367,14 +401,23 @@ class TestMainFailure:
             class _FailingPipeline:
                 def run(self, *args, **kwargs):
                     raise ConfigError("simulated business failure")
+
             return _FailingPipeline()
 
         bars = _make_synthetic_bars(60)
         marketdata = _InMemoryDataSource(bars)
 
         rc = main(
-            ["--symbol", "TEST", "--timeframe", "1h",
-             "--start", "2026-01-01", "--end", "2026-01-31"],
+            [
+                "--symbol",
+                "TEST",
+                "--timeframe",
+                "1h",
+                "--start",
+                "2026-01-01",
+                "--end",
+                "2026-01-31",
+            ],
             marketdata=marketdata,
             pipeline_factory=failing_factory,
         )
@@ -384,18 +427,28 @@ class TestMainFailure:
 
     def test_main_unexpected_failure_returns_one(self, capsys):
         """未预期异常（非 KlineAnalysisError）返回 1 并打印 'unexpected failure'。"""
+
         def failing_factory(marketdata, is_realtime=False):
             class _FailingPipeline:
                 def run(self, *args, **kwargs):
                     raise RuntimeError("simulated runtime failure")
+
             return _FailingPipeline()
 
         bars = _make_synthetic_bars(60)
         marketdata = _InMemoryDataSource(bars)
 
         rc = main(
-            ["--symbol", "TEST", "--timeframe", "1h",
-             "--start", "2026-01-01", "--end", "2026-01-31"],
+            [
+                "--symbol",
+                "TEST",
+                "--timeframe",
+                "1h",
+                "--start",
+                "2026-01-01",
+                "--end",
+                "2026-01-31",
+            ],
             marketdata=marketdata,
             pipeline_factory=failing_factory,
         )
@@ -436,8 +489,7 @@ class TestCreateDefaultPipeline:
         marketdata = _InMemoryDataSource(bars)
         pipeline = create_default_pipeline(marketdata, is_realtime=False)
         assert pipeline._signal_generator._vegas_generator is not None, (
-            "create_default_pipeline 应注入 VegasSignalGenerator，"
-            "否则 Vegas A/B/C 信号无法生成"
+            "create_default_pipeline 应注入 VegasSignalGenerator，否则 Vegas A/B/C 信号无法生成"
         )
 
     def test_pipeline_injects_state_manager(self):
@@ -473,9 +525,19 @@ class TestCliReplayStoreIntegration:
         bars = _make_synthetic_bars(200)
         marketdata = _InMemoryDataSource(bars)
         rc = main(
-            ["--symbol", "TEST", "--timeframe", "1h",
-             "--start", "2026-01-01", "--end", "2026-02-15",
-             "--replay", "--orders", "5"],
+            [
+                "--symbol",
+                "TEST",
+                "--timeframe",
+                "1h",
+                "--start",
+                "2026-01-01",
+                "--end",
+                "2026-02-15",
+                "--replay",
+                "--orders",
+                "5",
+            ],
             marketdata=marketdata,
         )
         assert rc == 0
@@ -489,9 +551,20 @@ class TestCliReplayStoreIntegration:
         marketdata = _InMemoryDataSource(bars)
         db_path = tmp_path / "test_patterns.db"
         rc = main(
-            ["--symbol", "TEST", "--timeframe", "1h",
-             "--start", "2026-01-01", "--end", "2026-02-15",
-             "--store", str(db_path), "--orders", "5"],
+            [
+                "--symbol",
+                "TEST",
+                "--timeframe",
+                "1h",
+                "--start",
+                "2026-01-01",
+                "--end",
+                "2026-02-15",
+                "--store",
+                str(db_path),
+                "--orders",
+                "5",
+            ],
             marketdata=marketdata,
         )
         assert rc == 0
@@ -508,9 +581,20 @@ class TestCliReplayStoreIntegration:
         marketdata = _InMemoryDataSource(bars)
         db_path = tmp_path / "test_patterns.db"
         rc = main(
-            ["--symbol", "TEST", "--timeframe", "1h",
-             "--start", "2026-01-01", "--end", "2026-02-15",
-             "--store", str(db_path), "--orders", "5"],
+            [
+                "--symbol",
+                "TEST",
+                "--timeframe",
+                "1h",
+                "--start",
+                "2026-01-01",
+                "--end",
+                "2026-02-15",
+                "--store",
+                str(db_path),
+                "--orders",
+                "5",
+            ],
             marketdata=marketdata,
         )
         assert rc == 0
@@ -534,10 +618,21 @@ class TestCliReplayStoreIntegration:
         bars = _make_synthetic_bars(200)
         marketdata = _InMemoryDataSource(bars)
         rc = main(
-            ["--symbol", "TEST", "--timeframe", "1h",
-             "--start", "2026-01-01", "--end", "2026-02-15",
-             "--replay", "--orders", "5",
-             "--pattern-type", "nonexistent_type"],
+            [
+                "--symbol",
+                "TEST",
+                "--timeframe",
+                "1h",
+                "--start",
+                "2026-01-01",
+                "--end",
+                "2026-02-15",
+                "--replay",
+                "--orders",
+                "5",
+                "--pattern-type",
+                "nonexistent_type",
+            ],
             marketdata=marketdata,
         )
         assert rc == 0
@@ -555,9 +650,20 @@ class TestCliReplayStoreIntegration:
 
         # 先无过滤写入
         rc = main(
-            ["--symbol", "TEST", "--timeframe", "1h",
-             "--start", "2026-01-01", "--end", "2026-02-15",
-             "--store", str(db_path), "--orders", "5"],
+            [
+                "--symbol",
+                "TEST",
+                "--timeframe",
+                "1h",
+                "--start",
+                "2026-01-01",
+                "--end",
+                "2026-02-15",
+                "--store",
+                str(db_path),
+                "--orders",
+                "5",
+            ],
             marketdata=marketdata,
         )
         assert rc == 0
@@ -568,10 +674,22 @@ class TestCliReplayStoreIntegration:
         # 用极高 min-score 写入另一数据库，应只有少量或无形态
         db_path_high = tmp_path / "test_patterns_high.db"
         rc = main(
-            ["--symbol", "TEST", "--timeframe", "1h",
-             "--start", "2026-01-01", "--end", "2026-02-15",
-             "--store", str(db_path_high), "--orders", "5",
-             "--min-score", "0.99"],
+            [
+                "--symbol",
+                "TEST",
+                "--timeframe",
+                "1h",
+                "--start",
+                "2026-01-01",
+                "--end",
+                "2026-02-15",
+                "--store",
+                str(db_path_high),
+                "--orders",
+                "5",
+                "--min-score",
+                "0.99",
+            ],
             marketdata=marketdata,
         )
         assert rc == 0
@@ -613,12 +731,16 @@ class TestAdaptiveFlagParsing:
 
     def test_adaptive_with_other_flags(self):
         """--adaptive 与其他标志组合解析正确。"""
-        args = _parse_args([
-            "--symbol", "BTCUSDT",
-            "--timeframe", "1d",
-            "--adaptive",
-            "--replay",
-        ])
+        args = _parse_args(
+            [
+                "--symbol",
+                "BTCUSDT",
+                "--timeframe",
+                "1d",
+                "--adaptive",
+                "--replay",
+            ]
+        )
         assert args.adaptive is True
         assert args.replay is True
         assert args.symbol == "BTCUSDT"
@@ -645,10 +767,14 @@ class TestCreateDefaultPipelineAdaptive:
         bars = _make_synthetic_bars(10)
         marketdata = _InMemoryDataSource(bars)
         adaptive_cfg = AdaptiveConfig.from_atr_ratio(
-            atr_ratio=0.04, timeframe="1d", is_realtime=False,
+            atr_ratio=0.04,
+            timeframe="1d",
+            is_realtime=False,
         )
         pipeline = create_default_pipeline(
-            marketdata, is_realtime=False, adaptive_config=adaptive_cfg,
+            marketdata,
+            is_realtime=False,
+            adaptive_config=adaptive_cfg,
         )
         # PatternConfig 与 historical base 完全一致（自适应仅影响突破确认参数）
         assert pipeline.config == PatternConfig.historical()
@@ -660,10 +786,14 @@ class TestCreateDefaultPipelineAdaptive:
         bars = _make_synthetic_bars(10)
         marketdata = _InMemoryDataSource(bars)
         adaptive_cfg = AdaptiveConfig.from_atr_ratio(
-            atr_ratio=0.06, timeframe="1h", is_realtime=False,
+            atr_ratio=0.06,
+            timeframe="1h",
+            is_realtime=False,
         )
         pipeline = create_default_pipeline(
-            marketdata, is_realtime=False, adaptive_config=adaptive_cfg,
+            marketdata,
+            is_realtime=False,
+            adaptive_config=adaptive_cfg,
         )
         # BreakoutConfirmator 内部参数应为自适应值
         confirmator = pipeline._signal_generator._confirmator
@@ -678,10 +808,14 @@ class TestCreateDefaultPipelineAdaptive:
         bars = _make_synthetic_bars(10)
         marketdata = _InMemoryDataSource(bars)
         adaptive_cfg = AdaptiveConfig.from_atr_ratio(
-            atr_ratio=0.02, timeframe="1h", is_realtime=True,
+            atr_ratio=0.02,
+            timeframe="1h",
+            is_realtime=True,
         )
         pipeline = create_default_pipeline(
-            marketdata, is_realtime=False, adaptive_config=adaptive_cfg,
+            marketdata,
+            is_realtime=False,
+            adaptive_config=adaptive_cfg,
         )
         # adaptive_config.is_realtime 覆盖传入的 is_realtime
         assert pipeline.config.is_realtime is True
@@ -695,10 +829,14 @@ class TestCreateDefaultPipelineAdaptive:
         bars = _make_synthetic_bars(10)
         marketdata = _InMemoryDataSource(bars)
         adaptive_cfg = AdaptiveConfig.from_atr_ratio(
-            atr_ratio=0.04, timeframe="1d", is_realtime=False,
+            atr_ratio=0.04,
+            timeframe="1d",
+            is_realtime=False,
         )
         pipeline = create_default_pipeline(
-            marketdata, is_realtime=False, adaptive_config=adaptive_cfg,
+            marketdata,
+            is_realtime=False,
+            adaptive_config=adaptive_cfg,
         )
         base = PatternConfig.historical()
         # hs_* 字段应保留 base 值
@@ -715,9 +853,17 @@ class TestCliAdaptiveIntegration:
         bars = _make_synthetic_bars(60)
         marketdata = _InMemoryDataSource(bars)
         rc = main(
-            ["--symbol", "TEST", "--timeframe", "1h",
-             "--start", "2026-01-01", "--end", "2026-01-31",
-             "--adaptive"],
+            [
+                "--symbol",
+                "TEST",
+                "--timeframe",
+                "1h",
+                "--start",
+                "2026-01-01",
+                "--end",
+                "2026-01-31",
+                "--adaptive",
+            ],
             marketdata=marketdata,
         )
         assert rc == 0
@@ -729,9 +875,17 @@ class TestCliAdaptiveIntegration:
         bars = _make_synthetic_bars(60)
         marketdata = _InMemoryDataSource(bars)
         rc = main(
-            ["--symbol", "TEST", "--timeframe", "1h",
-             "--start", "2026-01-01", "--end", "2026-01-31",
-             "--adaptive"],
+            [
+                "--symbol",
+                "TEST",
+                "--timeframe",
+                "1h",
+                "--start",
+                "2026-01-01",
+                "--end",
+                "2026-01-31",
+                "--adaptive",
+            ],
             marketdata=marketdata,
         )
         assert rc == 0
@@ -744,9 +898,20 @@ class TestCliAdaptiveIntegration:
         bars = _make_synthetic_bars(200)
         marketdata = _InMemoryDataSource(bars)
         rc = main(
-            ["--symbol", "TEST", "--timeframe", "1h",
-             "--start", "2026-01-01", "--end", "2026-02-15",
-             "--adaptive", "--replay", "--orders", "5"],
+            [
+                "--symbol",
+                "TEST",
+                "--timeframe",
+                "1h",
+                "--start",
+                "2026-01-01",
+                "--end",
+                "2026-02-15",
+                "--adaptive",
+                "--replay",
+                "--orders",
+                "5",
+            ],
             marketdata=marketdata,
         )
         assert rc == 0
@@ -760,9 +925,21 @@ class TestCliAdaptiveIntegration:
         marketdata = _InMemoryDataSource(bars)
         db_path = tmp_path / "adaptive_patterns.db"
         rc = main(
-            ["--symbol", "TEST", "--timeframe", "1h",
-             "--start", "2026-01-01", "--end", "2026-02-15",
-             "--adaptive", "--store", str(db_path), "--orders", "5"],
+            [
+                "--symbol",
+                "TEST",
+                "--timeframe",
+                "1h",
+                "--start",
+                "2026-01-01",
+                "--end",
+                "2026-02-15",
+                "--adaptive",
+                "--store",
+                str(db_path),
+                "--orders",
+                "5",
+            ],
             marketdata=marketdata,
         )
         assert rc == 0
@@ -775,9 +952,18 @@ class TestCliAdaptiveIntegration:
         bars = _make_synthetic_bars(60)
         marketdata = _InMemoryDataSource(bars)
         rc = main(
-            ["--symbol", "TEST", "--timeframe", "1h",
-             "--start", "2026-01-01", "--end", "2026-01-31",
-             "--adaptive", "--realtime"],
+            [
+                "--symbol",
+                "TEST",
+                "--timeframe",
+                "1h",
+                "--start",
+                "2026-01-01",
+                "--end",
+                "2026-01-31",
+                "--adaptive",
+                "--realtime",
+            ],
             marketdata=marketdata,
         )
         assert rc == 0
@@ -787,9 +973,17 @@ class TestCliAdaptiveIntegration:
         # 空数据源：fetch_bars 返回空 BarArray
         marketdata = _InMemoryDataSource([])
         rc = main(
-            ["--symbol", "TEST", "--timeframe", "1h",
-             "--start", "2026-01-01", "--end", "2026-01-31",
-             "--adaptive"],
+            [
+                "--symbol",
+                "TEST",
+                "--timeframe",
+                "1h",
+                "--start",
+                "2026-01-01",
+                "--end",
+                "2026-01-31",
+                "--adaptive",
+            ],
             marketdata=marketdata,
         )
         # 空数据应正常返回 0（不崩溃），输出空结果摘要
@@ -810,9 +1004,17 @@ class TestCliAdaptiveIntegration:
             return create_default_pipeline(md, is_realtime=is_realtime)
 
         rc = main(
-            ["--symbol", "TEST", "--timeframe", "1h",
-             "--start", "2026-01-01", "--end", "2026-01-31",
-             "--adaptive"],
+            [
+                "--symbol",
+                "TEST",
+                "--timeframe",
+                "1h",
+                "--start",
+                "2026-01-01",
+                "--end",
+                "2026-01-31",
+                "--adaptive",
+            ],
             marketdata=marketdata,
             pipeline_factory=tracking_factory,
         )

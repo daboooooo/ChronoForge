@@ -19,7 +19,6 @@ import math
 from typing import TYPE_CHECKING
 
 from ...exceptions import ConfigError
-from ...structure._common import is_peak, is_valley
 from ...structure.models import PoleType, ReversalPoint, Segment
 from ..models import Pattern, PatternDirection, PatternType
 from ..registry import PatternRecognizer
@@ -63,15 +62,11 @@ class DowReversalRecognizer(PatternRecognizer):
         # 道氏形态类型由 (variant, is_top) 确定，统一从 PatternType 取值避免拼写错误
         if variant == "2B":
             self.pattern_type = (
-                PatternType.DOW_2B_TOP.value
-                if is_top
-                else PatternType.DOW_2B_BOTTOM.value
+                PatternType.DOW_2B_TOP.value if is_top else PatternType.DOW_2B_BOTTOM.value
             )
         else:  # "123"
             self.pattern_type = (
-                PatternType.DOW_123_TOP.value
-                if is_top
-                else PatternType.DOW_123_BOTTOM.value
+                PatternType.DOW_123_TOP.value if is_top else PatternType.DOW_123_BOTTOM.value
             )
         self.direction = PatternDirection.SHORT if is_top else PatternDirection.LONG
 
@@ -115,7 +110,7 @@ class DowReversalRecognizer(PatternRecognizer):
         # F14（对齐 v1 5 全局 type 条件 + V3 相对趋势线位置区分 2B/123）
         if is_top:
             p1, p2, p3, p4 = start_points  # 峰
-            v1, v2, v3, v4 = end_points    # 谷
+            v1, v2, v3, v4 = end_points  # 谷
             if not (
                 p2.pole_type == PoleType.HH
                 and p3.pole_type == PoleType.HH
@@ -153,7 +148,7 @@ class DowReversalRecognizer(PatternRecognizer):
             trend_points = [v1, v2]
         else:
             v1, v2, v3, v4 = start_points  # 谷
-            p1, p2, p3, p4 = end_points    # 峰
+            p1, p2, p3, p4 = end_points  # 峰
             if not (
                 v2.pole_type == PoleType.LL
                 and v3.pole_type == PoleType.LL
@@ -196,9 +191,10 @@ class DowReversalRecognizer(PatternRecognizer):
             expected_start, expected_end = PoleType.HH, PoleType.HL
         else:
             expected_start, expected_end = PoleType.LL, PoleType.LH
-        trend_count = (
-            sum(1 for p in (start_points[1], start_points[2]) if p.pole_type == expected_start)
-            + sum(1 for p in (end_points[0], end_points[1], end_points[2]) if p.pole_type == expected_end)
+        trend_count = sum(
+            1 for p in (start_points[1], start_points[2]) if p.pole_type == expected_start
+        ) + sum(
+            1 for p in (end_points[0], end_points[1], end_points[2]) if p.pole_type == expected_end
         )
         return self._build_pattern(
             ctx,

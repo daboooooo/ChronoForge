@@ -46,7 +46,8 @@ def merge_bars(bars: list[Bar]) -> list[Bar]:
     for i in range(1, len(bars)):
         if bars[i].timestamp < bars[i - 1].timestamp:
             raise DataValidationError(
-                f"bars[{i}].timestamp {bars[i].timestamp} < bars[{i-1}].timestamp {bars[i-1].timestamp}"
+                f"bars[{i}].timestamp {bars[i].timestamp} < "
+                f"bars[{i - 1}].timestamp {bars[i - 1].timestamp}"
             )
 
     result: list[Bar] = [bars[0]]

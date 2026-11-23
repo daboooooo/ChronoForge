@@ -139,9 +139,7 @@ class VegasSignalScorer:
             "resonance": resonance,
             "pattern": pattern,
         }
-        total = sum(
-            sub_scores[k] * w for k, w in VEGAS_SCORE_WEIGHTS.items()
-        )
+        total = sum(sub_scores[k] * w for k, w in VEGAS_SCORE_WEIGHTS.items())
         return min(100.0, total * 100.0)
 
     # -------------------------------------------------------------------
@@ -393,17 +391,18 @@ class VegasSignalGenerator(VegasSignalGeneratorProtocol):
 
         pat_score = pattern_scores.get(direction, DEFAULT_NEUTRAL_SCORE)
         score = self._scorer.score(
-            bars, vegas, "A",
-            idx=idx, direction=direction,
+            bars,
+            vegas,
+            "A",
+            idx=idx,
+            direction=direction,
             resonance_score=resonance_score,
             pattern_score=pat_score,
         )
         if score < self._config.min_score:
             return None
 
-        return self._build_signal(
-            bars, idx, direction, score, SignalSource.VEGAS_A, "A"
-        )
+        return self._build_signal(bars, idx, direction, score, SignalSource.VEGAS_A, "A")
 
     def _try_signal_b(
         self,
@@ -469,17 +468,18 @@ class VegasSignalGenerator(VegasSignalGeneratorProtocol):
 
         pat_score = pattern_scores.get(direction, DEFAULT_NEUTRAL_SCORE)
         score = self._scorer.score(
-            bars, vegas, "B",
-            idx=idx, direction=direction,
+            bars,
+            vegas,
+            "B",
+            idx=idx,
+            direction=direction,
             resonance_score=resonance_score,
             pattern_score=pat_score,
         )
         if score < self._config.min_score:
             return None
 
-        return self._build_signal(
-            bars, idx, direction, score, SignalSource.VEGAS_B, "B"
-        )
+        return self._build_signal(bars, idx, direction, score, SignalSource.VEGAS_B, "B")
 
     def _try_signal_c(
         self,
@@ -538,17 +538,18 @@ class VegasSignalGenerator(VegasSignalGeneratorProtocol):
 
         pat_score = pattern_scores.get(direction, DEFAULT_NEUTRAL_SCORE)
         score = self._scorer.score(
-            bars, vegas, "C",
-            idx=idx, direction=direction,
+            bars,
+            vegas,
+            "C",
+            idx=idx,
+            direction=direction,
             resonance_score=resonance_score,
             pattern_score=pat_score,
         )
         if score < self._config.min_score:
             return None
 
-        return self._build_signal(
-            bars, idx, direction, score, SignalSource.VEGAS_C, "C"
-        )
+        return self._build_signal(bars, idx, direction, score, SignalSource.VEGAS_C, "C")
 
     # -------------------------------------------------------------------
     # 辅助方法
@@ -573,6 +574,7 @@ class VegasSignalGenerator(VegasSignalGeneratorProtocol):
         best: dict[SignalDirection, float] = {}
         for pat in patterns:
             from ..patterns.models import PatternDirection as PD
+
             if pat.direction == PD.LONG:
                 d = SignalDirection.LONG
             elif pat.direction == PD.SHORT:

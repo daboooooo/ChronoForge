@@ -158,7 +158,7 @@ def test_signals_no_upper_dependency():
 def _assert_no_dependency_beyond(group: str, max_group: str) -> None:
     """断言 group 中的模块不依赖 max_group 之后的组。"""
     max_idx = GROUP_ORDER.index(max_group)
-    forbidden = GROUP_ORDER[max_idx + 1:]
+    forbidden = GROUP_ORDER[max_idx + 1 :]
 
     for mod_name in MODULE_GROUPS.get(group, []):
         mod = sys.modules.get(mod_name)
@@ -173,6 +173,5 @@ def _assert_no_dependency_beyond(group: str, max_group: str) -> None:
             if dep_group is None:
                 continue
             assert dep_group not in forbidden, (
-                f"{mod_name} (group={group}) 依赖了 {dep} (group={dep_group}),"
-                f"禁止依赖 {forbidden}"
+                f"{mod_name} (group={group}) 依赖了 {dep} (group={dep_group}),禁止依赖 {forbidden}"
             )

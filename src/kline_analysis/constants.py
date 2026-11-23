@@ -14,10 +14,10 @@ from __future__ import annotations
 AVG_VOLUME_WINDOW: int = 20
 
 # 指标周期默认值（cli.py / vegas.py / benchmark 共享，避免三处独立维护）
-DEFAULT_ATR_PERIOD: int = 14           # ATR(14) Wilder 平滑周期
-DEFAULT_ATR_MULTIPLIER: float = 1.2    # ATR 乘数（用于通道宽度）
-DEFAULT_EMA_FAST_PERIOD: int = 144     # Vegas 通道快线 EMA(144)
-DEFAULT_EMA_SLOW_PERIOD: int = 169     # Vegas 通道慢线 EMA(169)
+DEFAULT_ATR_PERIOD: int = 14  # ATR(14) Wilder 平滑周期
+DEFAULT_ATR_MULTIPLIER: float = 1.2  # ATR 乘数（用于通道宽度）
+DEFAULT_EMA_FAST_PERIOD: int = 144  # Vegas 通道快线 EMA(144)
+DEFAULT_EMA_SLOW_PERIOD: int = 169  # Vegas 通道慢线 EMA(169)
 
 # 振幅评分基准：振幅达到此值得满分（envelope_divergence 使用，30%）
 AMPLITUDE_FULL_SCORE: float = 0.30
@@ -36,19 +36,19 @@ MAX_HEAD_POINTS: int = 7
 # ---------------------------------------------------------------------------
 
 # ATR/close 分档阈值
-LOW_VOLATILITY_ATR_RATIO: float = 0.01      # ≤ 1% → 低波动（如外汇主流对）
-HIGH_VOLATILITY_ATR_RATIO: float = 0.03     # > 3% → 高波动（如加密货币 1d）
+LOW_VOLATILITY_ATR_RATIO: float = 0.01  # ≤ 1% → 低波动（如外汇主流对）
+HIGH_VOLATILITY_ATR_RATIO: float = 0.03  # > 3% → 高波动（如加密货币 1d）
 VERY_HIGH_VOLATILITY_ATR_RATIO: float = 0.05  # > 5% → 极高波动（如加密货币 1h/4h）
 
 # 突破幅度阈值（按波动率分档，依据 chart_patterns_reference.md §7.1）
-LOW_VOLATILITY_MAGNITUDE_PCT: float = 0.01   # 低波动收窄至 1%
-DEFAULT_MAGNITUDE_PCT: float = 0.03           # 中等波动 3%
-HIGH_VOLATILITY_MAGNITUDE_PCT: float = 0.05   # 高波动放宽至 5%
+LOW_VOLATILITY_MAGNITUDE_PCT: float = 0.01  # 低波动收窄至 1%
+DEFAULT_MAGNITUDE_PCT: float = 0.03  # 中等波动 3%
+HIGH_VOLATILITY_MAGNITUDE_PCT: float = 0.05  # 高波动放宽至 5%
 VERY_HIGH_VOLATILITY_MAGNITUDE_PCT: float = 0.08  # 极高波动上界 8%
 
 # 量能倍数阈值
-VOLUME_RATIO_NORMAL: float = 1.5      # 正常波动：向上突破需 1.5 倍均量
-VOLUME_RATIO_HIGH_VOL: float = 1.2    # 极高波动：放宽至 1.2 倍（高波动日天然放量）
+VOLUME_RATIO_NORMAL: float = 1.5  # 正常波动：向上突破需 1.5 倍均量
+VOLUME_RATIO_HIGH_VOL: float = 1.2  # 极高波动：放宽至 1.2 倍（高波动日天然放量）
 
 # ---------------------------------------------------------------------------
 # 3 日原则 hold_days 按 timeframe 映射（adaptive.py 与 breakout.py 共享）
@@ -59,7 +59,7 @@ VOLUME_RATIO_HIGH_VOL: float = 1.2    # 极高波动：放宽至 1.2 倍（高�
 # 非 adaptive 模式下 BreakoutConfirmator 默认 hold_days=3（固定值，不按 timeframe 适配）；
 # adaptive 模式下由 AdaptiveConfig.from_atr_ratio 查此表按 timeframe 适配。
 TIMEFRAME_HOLD_DAYS: dict[str, int] = {
-    "5m": 12,   # 5分钟需更多根确认
+    "5m": 12,  # 5分钟需更多根确认
     "15m": 6,
     "1h": 3,
     "4h": 2,

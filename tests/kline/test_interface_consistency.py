@@ -62,12 +62,8 @@ class TestSignalTimestampTypeConsistency:
         t3 = hints.get("data_available_until")
         # timestamp 是 float，decision/data 应同为 float（或 float | None）
         assert t1 is float, f"timestamp 应为 float，实际为 {t1}"
-        assert t2 == float | None, (
-            f"decision_timestamp 应为 float | None，实际为 {t2}"
-        )
-        assert t3 == float | None, (
-            f"data_available_until 应为 float | None，实际为 {t3}"
-        )
+        assert t2 == float | None, f"decision_timestamp 应为 float | None，实际为 {t2}"
+        assert t3 == float | None, f"data_available_until 应为 float | None，实际为 {t3}"
 
 
 # ---------------------------------------------------------------------------
@@ -86,9 +82,7 @@ class TestRealtimeParameterNaming:
         assert "is_realtime" in sig.parameters, (
             f"ZigZagScanner 参数应为 is_realtime，实际为 {list(sig.parameters)}"
         )
-        assert "realtime" not in sig.parameters, (
-            "ZigZagScanner 不应使用旧名 realtime"
-        )
+        assert "realtime" not in sig.parameters, "ZigZagScanner 不应使用旧名 realtime"
 
 
 # ---------------------------------------------------------------------------
@@ -132,16 +126,14 @@ class TestProtocolInjection:
                 args = typing.get_args(param_type)
                 actual = args[0] if args else param_type
             # 检查是否为 Protocol 类（或其子类）
-            assert actual is protocol_cls or (
-                isinstance(actual, type) and issubclass(actual, protocol_cls)
-            ) or (
-                # 容忍 typing.Protocol 的形式
-                hasattr(actual, "__protocol_attrs__")
-                or "Protocol" in str(actual)
-            ), (
-                f"参数 {param_name} 应使用 {protocol_cls.__name__}，"
-                f"实际为 {param_type}"
-            )
+            assert (
+                actual is protocol_cls
+                or (isinstance(actual, type) and issubclass(actual, protocol_cls))
+                or (
+                    # 容忍 typing.Protocol 的形式
+                    hasattr(actual, "__protocol_attrs__") or "Protocol" in str(actual)
+                )
+            ), f"参数 {param_name} 应使用 {protocol_cls.__name__}，实际为 {param_type}"
 
     def test_dispatcher_uses_protocol_types(self):
         """M1: ZigZagDispatcher.__init__ 参数应使用 Protocol 而非具体类。"""
@@ -152,12 +144,11 @@ class TestProtocolInjection:
         scanner_type = hints.get("scanner")
         assert scanner_type is not None, "scanner 参数必须存在"
         # 应为 ZigZagScannerProtocol（Protocol 类型），而非具体 ZigZagScanner 类
-        assert scanner_type is ZigZagScannerProtocol or (
-            isinstance(scanner_type, type)
-            and issubclass(scanner_type, ZigZagScannerProtocol)
-        ) or ("Protocol" in str(scanner_type) and "Scanner" in str(scanner_type)), (
-            f"scanner 参数应使用 Protocol 类型，实际为 {scanner_type}"
-        )
+        assert (
+            scanner_type is ZigZagScannerProtocol
+            or (isinstance(scanner_type, type) and issubclass(scanner_type, ZigZagScannerProtocol))
+            or ("Protocol" in str(scanner_type) and "Scanner" in str(scanner_type))
+        ), f"scanner 参数应使用 Protocol 类型，实际为 {scanner_type}"
 
 
 # ---------------------------------------------------------------------------
@@ -197,8 +188,7 @@ class TestRegistryApiConsistency:
         ind_params = [p for p in ind_sig.parameters if p != "self"]
         pat_params = [p for p in pat_sig.parameters if p != "self"]
         assert len(ind_params) == len(pat_params), (
-            f"Registry.register 参数数量不一致: "
-            f"Indicator={ind_params}, Pattern={pat_params}"
+            f"Registry.register 参数数量不一致: Indicator={ind_params}, Pattern={pat_params}"
         )
 
 
@@ -274,12 +264,9 @@ class TestAllExportsConsistency:
         except ImportError as e:
             pytest.skip(f"无法导入 {module_path}: {e}")
         assert hasattr(mod, "__all__"), (
-            f"{module_path}.__init__.py 应定义 __all__ 列表，"
-            f"明确导出的公共 API"
+            f"{module_path}.__init__.py 应定义 __all__ 列表，明确导出的公共 API"
         )
-        assert isinstance(mod.__all__, list), (
-            f"{module_path}.__all__ 应为 list 类型"
-        )
+        assert isinstance(mod.__all__, list), f"{module_path}.__all__ 应为 list 类型"
 
     @pytest.mark.parametrize("module_path", INIT_MODULES)
     def test_all_elements_are_importable(self, module_path):
@@ -323,9 +310,7 @@ class TestAllExportsConsistency:
             pytest.skip(f"{init_path} 无 __all__")
 
         # 解析 __all__ 列表
-        all_match = re.search(
-            r"__all__\s*=\s*\[([^\]]+)\]", src, re.DOTALL
-        )
+        all_match = re.search(r"__all__\s*=\s*\[([^\]]+)\]", src, re.DOTALL)
         if not all_match:
             pytest.skip(f"{init_path} 无法解析 __all__")
         all_names = set(re.findall(r'["\']([A-Za-z_][A-Za-z0-9_]*)["\']', all_match.group(1)))

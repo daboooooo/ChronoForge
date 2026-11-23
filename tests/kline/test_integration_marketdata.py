@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from kline_analysis.marketdata.adjustment import CorporateAction, adjust_bars_forward
 from kline_analysis.marketdata.aggregator import aggregate_bars
@@ -16,7 +16,7 @@ from kline_analysis.marketdata.validator import BarValidator
 
 def _make_synthetic_bars(n: int = 20) -> list[Bar]:
     """构造合成 K 线序列。"""
-    base = datetime(2026, 1, 5, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 5, tzinfo=UTC)
     bars: list[Bar] = []
     price = 100.0
     for i in range(n):
@@ -69,14 +69,17 @@ class TestIntegration:
         key = DataCache.make_key(
             "BTC/USDT",
             Timeframe.H4,
-            datetime(2026, 1, 5, tzinfo=timezone.utc),
-            datetime(2026, 1, 6, tzinfo=timezone.utc),
+            datetime(2026, 1, 5, tzinfo=UTC),
+            datetime(2026, 1, 6, tzinfo=UTC),
         )
         cache.set(
-            key, adjusted, ttl=timedelta(hours=1),
-            symbol="BTC/USDT", timeframe=Timeframe.H4,
-            start=datetime(2026, 1, 5, tzinfo=timezone.utc),
-            end=datetime(2026, 1, 6, tzinfo=timezone.utc),
+            key,
+            adjusted,
+            ttl=timedelta(hours=1),
+            symbol="BTC/USDT",
+            timeframe=Timeframe.H4,
+            start=datetime(2026, 1, 5, tzinfo=UTC),
+            end=datetime(2026, 1, 6, tzinfo=UTC),
         )
         cached = cache.get(key)
         assert cached is not None
@@ -90,8 +93,12 @@ class TestIntegration:
         # Bar.__post_init__ 已拒绝 high<low，这里测试 validator 检测 high<open
         bars = [
             Bar(
-                timestamp=datetime(2026, 1, 5, tzinfo=timezone.utc),
-                open=100, high=99, low=95, close=97, volume=10,  # high<open
+                timestamp=datetime(2026, 1, 5, tzinfo=UTC),
+                open=100,
+                high=99,
+                low=95,
+                close=97,
+                volume=10,  # high<open
             )
         ]
         bar_array = BarArray.from_bars(bars)

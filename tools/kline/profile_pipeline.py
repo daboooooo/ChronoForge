@@ -11,7 +11,7 @@ import argparse
 import re
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pandas as pd
@@ -57,7 +57,7 @@ class FeatherDataSource:
         for _, row in df.iterrows():
             ts = row["date"].to_pydatetime()
             if ts.tzinfo is None:
-                ts = ts.replace(tzinfo=timezone.utc)
+                ts = ts.replace(tzinfo=UTC)
             if ts < start or ts >= end:
                 continue
             bars.append(
@@ -87,8 +87,8 @@ def profile_pipeline(feather_path: Path) -> None:
     pipeline = create_default_pipeline(ds)
 
     # 全量加载所有 K 线（时间范围覆盖全部数据）
-    start = datetime(2000, 1, 1, tzinfo=timezone.utc)
-    end = datetime(2100, 1, 1, tzinfo=timezone.utc)
+    start = datetime(2000, 1, 1, tzinfo=UTC)
+    end = datetime(2100, 1, 1, tzinfo=UTC)
 
     # 先 run 一次初始化 numba JIT 缓存
     pipeline.run(ds._symbol, ds._timeframe, start, end)
@@ -120,9 +120,7 @@ def profile_pipeline(feather_path: Path) -> None:
     t_scan, points = time_stage(lambda: pipeline._scanner.scan(bars, DEFAULT_ORDER))
 
     # 3. Segment
-    t_seg, segments = time_stage(
-        lambda: pipeline._segment_builder.build(points, bars)
-    )
+    t_seg, segments = time_stage(lambda: pipeline._segment_builder.build(points, bars))
 
     # 4. Envelope
     t_env, envelopes = time_stage(
@@ -149,34 +147,28 @@ def profile_pipeline(feather_path: Path) -> None:
 
     # 6. Signals
     t_sig, signals = time_stage(
-        lambda: pipeline._signal_generator.generate(
-            patterns, indicators, bars, market_profile
-        )
+        lambda: pipeline._signal_generator.generate(patterns, indicators, bars, market_profile)
     )
 
     # 全量
-    t_total, _ = time_stage(
-        lambda: pipeline._analyze(bars)
-    )
+    t_total, _ = time_stage(lambda: pipeline._analyze(bars))
 
-    print(f"\n{'='*60}")
+    print(f"\n{'=' * 60}")
     print(f"File: {feather_path.name}")
     print(f"Bars: {n}  |  Patterns: {len(patterns)}  |  Signals: {len(signals)}")
-    print(f"{'='*60}")
-    print(f"Total:         {t_total*1000:>8.1f} ms")
-    print(f"  Indicators:  {t_ind*1000:>8.1f} ms  ({t_ind/t_total*100:>5.1f}%)")
-    print(f"  Scanner:     {t_scan*1000:>8.1f} ms  ({t_scan/t_total*100:>5.1f}%)")
-    print(f"  Segment:     {t_seg*1000:>8.1f} ms  ({t_seg/t_total*100:>5.1f}%)")
-    print(f"  Envelope:    {t_env*1000:>8.1f} ms  ({t_env/t_total*100:>5.1f}%)")
-    print(f"  Patterns:    {t_pat*1000:>8.1f} ms  ({t_pat/t_total*100:>5.1f}%)")
-    print(f"  Signals:     {t_sig*1000:>8.1f} ms  ({t_sig/t_total*100:>5.1f}%)")
-    print(f"{'='*60}")
+    print(f"{'=' * 60}")
+    print(f"Total:         {t_total * 1000:>8.1f} ms")
+    print(f"  Indicators:  {t_ind * 1000:>8.1f} ms  ({t_ind / t_total * 100:>5.1f}%)")
+    print(f"  Scanner:     {t_scan * 1000:>8.1f} ms  ({t_scan / t_total * 100:>5.1f}%)")
+    print(f"  Segment:     {t_seg * 1000:>8.1f} ms  ({t_seg / t_total * 100:>5.1f}%)")
+    print(f"  Envelope:    {t_env * 1000:>8.1f} ms  ({t_env / t_total * 100:>5.1f}%)")
+    print(f"  Patterns:    {t_pat * 1000:>8.1f} ms  ({t_pat / t_total * 100:>5.1f}%)")
+    print(f"  Signals:     {t_sig * 1000:>8.1f} ms  ({t_sig / t_total * 100:>5.1f}%)")
+    print(f"{'=' * 60}")
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(
-        description="Profile AnalysisPipeline stage timings"
-    )
+    parser = argparse.ArgumentParser(description="Profile AnalysisPipeline stage timings")
     parser.add_argument(
         "--file",
         required=True,

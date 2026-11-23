@@ -173,16 +173,13 @@ class MultiTimeframeResonance:
 
         # 输入中实际包含的周期数（区分"pending 排除"与"完全缺失"）
         tf_provided_count = sum(
-            1 for tf_value in ("1w", "1d", "4h")
-            if self._has_timeframe(inputs, tf_value)
+            1 for tf_value in ("1w", "1d", "4h") if self._has_timeframe(inputs, tf_value)
         )
 
         # 周期数不足（输入中 < 2 个周期）→ INSUFFICIENT
         if tf_provided_count < 2:
             base_boost = RESONANCE_SCORE_BOOST["insufficient"]
-            score_boost = (
-                max(0.1, base_boost * 0.5) if pending_degraded else base_boost
-            )
+            score_boost = max(0.1, base_boost * 0.5) if pending_degraded else base_boost
             return ResonanceResult(
                 level=ResonanceLevel.INSUFFICIENT,
                 weekly_direction=weekly_dir,
@@ -197,9 +194,8 @@ class MultiTimeframeResonance:
         long_count = sum(1 for d in directions if d == SignalDirection.LONG)
         short_count = sum(1 for d in directions if d == SignalDirection.SHORT)
         neutral_count = sum(1 for d in directions if d == SignalDirection.NEUTRAL)
-        all_same_non_neutral = (
-            (long_count == len(directions) and long_count > 0)
-            or (short_count == len(directions) and short_count > 0)
+        all_same_non_neutral = (long_count == len(directions) and long_count > 0) or (
+            short_count == len(directions) and short_count > 0
         )
 
         if long_count > 0 and short_count > 0:
@@ -294,9 +290,7 @@ class MultiTimeframeResonance:
     @staticmethod
     def _build_insufficient(ctx: MultiTFContext) -> ResonanceResult:
         """构造 INSUFFICIENT 结果。"""
-        degraded = tuple(
-            tf.value for tf, is_pending in ctx.pending_mask.items() if is_pending
-        )
+        degraded = tuple(tf.value for tf, is_pending in ctx.pending_mask.items() if is_pending)
         return ResonanceResult(
             level=ResonanceLevel.INSUFFICIENT,
             weekly_direction="unknown",

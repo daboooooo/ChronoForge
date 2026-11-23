@@ -9,7 +9,7 @@ yfinance 免费版不支持 ``list_symbols`` 与 ``corporate_actions``，对应�
 from __future__ import annotations
 
 import math
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from ...exceptions import DataFetchError
@@ -112,15 +112,12 @@ class YFinanceAdapter:
             c = row.get("Close")
             v = row.get("Volume", 0)
             # 过滤 None/NaN/Inf（与 CryptoAdapter._fetch_ohlcv 一致）
-            if any(
-                x is None or not math.isfinite(float(x))
-                for x in (o, h, low, c)
-            ):
+            if any(x is None or not math.isfinite(float(x)) for x in (o, h, low, c)):
                 continue
             v_f = float(v) if v is not None and math.isfinite(float(v)) else 0.0
             bars.append(
                 Bar(
-                    timestamp=datetime.fromtimestamp(ts_unix, tz=timezone.utc),
+                    timestamp=datetime.fromtimestamp(ts_unix, tz=UTC),
                     open=float(o),
                     high=float(h),
                     low=float(low),

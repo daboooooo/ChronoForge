@@ -48,6 +48,4 @@ class TestCreateAdapterFactory:
 
         for market in [Market.CRYPTO, Market.US, Market.HK, Market.CN]:
             adapter = create_adapter(market)
-            assert isinstance(adapter, DataSource), (
-                f"{market} adapter 应满足 DataSource Protocol"
-            )
+            assert isinstance(adapter, DataSource), f"{market} adapter 应满足 DataSource Protocol"

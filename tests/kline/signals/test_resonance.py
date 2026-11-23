@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -23,7 +23,7 @@ from kline_analysis.signals.resonance import (
 
 def _make_signal(direction: SignalDirection, idx: int = 0) -> Signal:
     """构造测试信号。"""
-    ts = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    ts = datetime(2026, 1, 1, tzinfo=UTC)
     return Signal(
         signal_id="",
         index=idx,
@@ -98,9 +98,7 @@ class TestResonanceLevel:
         ctx = MultiTFContext()
         result = MultiTimeframeResonance().check(inputs, ctx)
         assert result.level == ResonanceLevel.STRONG
-        assert result.score_boost == pytest.approx(
-            RESONANCE_SCORE_BOOST["strong"]
-        )
+        assert result.score_boost == pytest.approx(RESONANCE_SCORE_BOOST["strong"])
 
     def test_conflict_long_vs_short(self):
         """LONG 与 SHORT 同时出现 → CONFLICT。"""
@@ -112,9 +110,7 @@ class TestResonanceLevel:
         ctx = MultiTFContext()
         result = MultiTimeframeResonance().check(inputs, ctx)
         assert result.level == ResonanceLevel.CONFLICT
-        assert result.score_boost == pytest.approx(
-            RESONANCE_SCORE_BOOST["conflict"]
-        )
+        assert result.score_boost == pytest.approx(RESONANCE_SCORE_BOOST["conflict"])
 
     def test_weak_with_neutral(self):
         """两周期一致，一个 NEUTRAL → WEAK。"""
@@ -126,9 +122,7 @@ class TestResonanceLevel:
         ctx = MultiTFContext()
         result = MultiTimeframeResonance().check(inputs, ctx)
         assert result.level == ResonanceLevel.WEAK
-        assert result.score_boost == pytest.approx(
-            RESONANCE_SCORE_BOOST["weak"]
-        )
+        assert result.score_boost == pytest.approx(RESONANCE_SCORE_BOOST["weak"])
 
     def test_weak_missing_one(self):
         """两周期一致，第三周期缺失 → WEAK。"""
@@ -153,9 +147,7 @@ class TestResonanceLevel:
         ctx = MultiTFContext()
         result = MultiTimeframeResonance().check({}, ctx)
         assert result.level == ResonanceLevel.INSUFFICIENT
-        assert result.score_boost == pytest.approx(
-            RESONANCE_SCORE_BOOST["insufficient"]
-        )
+        assert result.score_boost == pytest.approx(RESONANCE_SCORE_BOOST["insufficient"])
 
 
 class TestPendingMaskDegrade:
@@ -173,9 +165,7 @@ class TestPendingMaskDegrade:
         assert result.pending_degraded is True
         assert "1w" in result.degraded_timeframes
         assert result.weekly_direction == "unknown"
-        assert result.score_boost == pytest.approx(
-            RESONANCE_SCORE_BOOST["strong"] * 0.5
-        )
+        assert result.score_boost == pytest.approx(RESONANCE_SCORE_BOOST["strong"] * 0.5)
 
     def test_pending_excluded_from_direction(self):
         """pending 周期的方向不参与一致性判定。"""
@@ -202,9 +192,7 @@ class TestPendingMaskDegrade:
         result = MultiTimeframeResonance().check(inputs, ctx)
         assert result.pending_degraded is False
         assert result.degraded_timeframes == ()
-        assert result.score_boost == pytest.approx(
-            RESONANCE_SCORE_BOOST["strong"]
-        )
+        assert result.score_boost == pytest.approx(RESONANCE_SCORE_BOOST["strong"])
 
     def test_pending_min_boost_floor(self):
         """pending 降级后 score_boost 最低 0.1。"""
@@ -274,9 +262,7 @@ class TestResonanceResultFields:
             daily=SignalDirection.LONG,
             h4=SignalDirection.LONG,
         )
-        ctx = MultiTFContext(
-            pending_mask={Timeframe.W1: True, Timeframe.D1: True}
-        )
+        ctx = MultiTFContext(pending_mask={Timeframe.W1: True, Timeframe.D1: True})
         result = MultiTimeframeResonance().check(inputs, ctx)
         assert isinstance(result.degraded_timeframes, tuple)
         assert set(result.degraded_timeframes) == {"1w", "1d"}

@@ -139,16 +139,18 @@ class CandleRecognizer:
         # === 多头形态 ===
         # 1. 暴涨：Last1 is_big_bang ∧ is_big_body ∧ is_rise
         if last1_feat.is_big_bang and last1_feat.is_big_body and last1_feat.is_rise:
-            patterns.append(self._build_pattern(
-                type_str=f"暴涨+{last1_feat.percentage:.2f}%",
-                direction=PatternDirection.LONG,
-                key_feat=last1_feat,
-                atr=atr,
-                avg_vol=avg_vol,
-                end_idx=end_idx,
-                end_time=end_time,
-                volume_confidence=volume_confidence,
-            ))
+            patterns.append(
+                self._build_pattern(
+                    type_str=f"暴涨+{last1_feat.percentage:.2f}%",
+                    direction=PatternDirection.LONG,
+                    key_feat=last1_feat,
+                    atr=atr,
+                    avg_vol=avg_vol,
+                    end_idx=end_idx,
+                    end_time=end_time,
+                    volume_confidence=volume_confidence,
+                )
+            )
 
         # 2. 锤子筑底：Last2 非小波动 ∧ 非小实体 ∧ 下跌; Last1 小实体 ∨ 下影线
         if (
@@ -157,16 +159,18 @@ class CandleRecognizer:
             and last2_feat.is_fall
             and (last1_feat.is_small_body or last1_feat.is_lower_wick)
         ):
-            patterns.append(self._build_pattern(
-                type_str="锤子筑底",
-                direction=PatternDirection.LONG,
-                key_feat=last1_feat,
-                atr=atr,
-                avg_vol=avg_vol,
-                end_idx=end_idx,
-                end_time=end_time,
-                volume_confidence=volume_confidence,
-            ))
+            patterns.append(
+                self._build_pattern(
+                    type_str="锤子筑底",
+                    direction=PatternDirection.LONG,
+                    key_feat=last1_feat,
+                    atr=atr,
+                    avg_vol=avg_vol,
+                    end_idx=end_idx,
+                    end_time=end_time,
+                    volume_confidence=volume_confidence,
+                )
+            )
 
         # 3. 多头吞没：Last2 非小波动 ∧ 非小实体 ∧ 下跌;
         #    Last1 非小波动 ∧ 非小实体 ∧ 上涨; Last1.close > Last2.high
@@ -179,16 +183,18 @@ class CandleRecognizer:
             and last1_feat.is_rise
             and last3[-1].close > last3[-2].high
         ):
-            patterns.append(self._build_pattern(
-                type_str="多头吞没",
-                direction=PatternDirection.LONG,
-                key_feat=last1_feat,
-                atr=atr,
-                avg_vol=avg_vol,
-                end_idx=end_idx,
-                end_time=end_time,
-                volume_confidence=volume_confidence,
-            ))
+            patterns.append(
+                self._build_pattern(
+                    type_str="多头吞没",
+                    direction=PatternDirection.LONG,
+                    key_feat=last1_feat,
+                    atr=atr,
+                    avg_vol=avg_vol,
+                    end_idx=end_idx,
+                    end_time=end_time,
+                    volume_confidence=volume_confidence,
+                )
+            )
 
         # 4. 启明星：Last3 非小波动 ∧ 非小实体 ∧ 下跌;
         #    Last2 小实体 ∨ 下影线 ∨ 上影线;
@@ -202,30 +208,34 @@ class CandleRecognizer:
             and not last1_feat.is_small_body
             and last1_feat.is_rise
         ):
-            patterns.append(self._build_pattern(
-                type_str="启明星",
-                direction=PatternDirection.LONG,
-                key_feat=last1_feat,
-                atr=atr,
-                avg_vol=avg_vol,
-                end_idx=end_idx,
-                end_time=end_time,
-                volume_confidence=volume_confidence,
-            ))
+            patterns.append(
+                self._build_pattern(
+                    type_str="启明星",
+                    direction=PatternDirection.LONG,
+                    key_feat=last1_feat,
+                    atr=atr,
+                    avg_vol=avg_vol,
+                    end_idx=end_idx,
+                    end_time=end_time,
+                    volume_confidence=volume_confidence,
+                )
+            )
 
         # === 空头形态 ===
         # 5. 暴跌：Last1 is_big_bang ∧ is_big_body ∧ 下跌
         if last1_feat.is_big_bang and last1_feat.is_big_body and last1_feat.is_fall:
-            patterns.append(self._build_pattern(
-                type_str=f"暴跌{last1_feat.percentage:.2f}%",
-                direction=PatternDirection.SHORT,
-                key_feat=last1_feat,
-                atr=atr,
-                avg_vol=avg_vol,
-                end_idx=end_idx,
-                end_time=end_time,
-                volume_confidence=volume_confidence,
-            ))
+            patterns.append(
+                self._build_pattern(
+                    type_str=f"暴跌{last1_feat.percentage:.2f}%",
+                    direction=PatternDirection.SHORT,
+                    key_feat=last1_feat,
+                    atr=atr,
+                    avg_vol=avg_vol,
+                    end_idx=end_idx,
+                    end_time=end_time,
+                    volume_confidence=volume_confidence,
+                )
+            )
 
         # 6. 锤子敲头：Last2 非小波动 ∧ 非小实体 ∧ 上涨; Last1 小实体 ∨ 上影线
         if (
@@ -234,16 +244,18 @@ class CandleRecognizer:
             and last2_feat.is_rise
             and (last1_feat.is_small_body or last1_feat.is_upper_wick)
         ):
-            patterns.append(self._build_pattern(
-                type_str="锤子敲头",
-                direction=PatternDirection.SHORT,
-                key_feat=last1_feat,
-                atr=atr,
-                avg_vol=avg_vol,
-                end_idx=end_idx,
-                end_time=end_time,
-                volume_confidence=volume_confidence,
-            ))
+            patterns.append(
+                self._build_pattern(
+                    type_str="锤子敲头",
+                    direction=PatternDirection.SHORT,
+                    key_feat=last1_feat,
+                    atr=atr,
+                    avg_vol=avg_vol,
+                    end_idx=end_idx,
+                    end_time=end_time,
+                    volume_confidence=volume_confidence,
+                )
+            )
 
         # 7. 空头吞没：Last2 非小波动 ∧ 非小实体 ∧ 上涨;
         #    Last1 非小波动 ∧ 非小实体 ∧ 下跌; Last1.close < Last2.low
@@ -256,16 +268,18 @@ class CandleRecognizer:
             and last1_feat.is_fall
             and last3[-1].close < last3[-2].low
         ):
-            patterns.append(self._build_pattern(
-                type_str="空头吞没",
-                direction=PatternDirection.SHORT,
-                key_feat=last1_feat,
-                atr=atr,
-                avg_vol=avg_vol,
-                end_idx=end_idx,
-                end_time=end_time,
-                volume_confidence=volume_confidence,
-            ))
+            patterns.append(
+                self._build_pattern(
+                    type_str="空头吞没",
+                    direction=PatternDirection.SHORT,
+                    key_feat=last1_feat,
+                    atr=atr,
+                    avg_vol=avg_vol,
+                    end_idx=end_idx,
+                    end_time=end_time,
+                    volume_confidence=volume_confidence,
+                )
+            )
 
         # 8. 流星上吊：Last3 非小波动 ∧ 非小实体 ∧ 上涨;
         #    Last2 小实体 ∨ 下影线 ∨ 上影线;
@@ -279,16 +293,18 @@ class CandleRecognizer:
             and not last1_feat.is_small_body
             and last1_feat.is_fall
         ):
-            patterns.append(self._build_pattern(
-                type_str="流星上吊",
-                direction=PatternDirection.SHORT,
-                key_feat=last1_feat,
-                atr=atr,
-                avg_vol=avg_vol,
-                end_idx=end_idx,
-                end_time=end_time,
-                volume_confidence=volume_confidence,
-            ))
+            patterns.append(
+                self._build_pattern(
+                    type_str="流星上吊",
+                    direction=PatternDirection.SHORT,
+                    key_feat=last1_feat,
+                    atr=atr,
+                    avg_vol=avg_vol,
+                    end_idx=end_idx,
+                    end_time=end_time,
+                    volume_confidence=volume_confidence,
+                )
+            )
 
         return patterns
 
@@ -367,7 +383,9 @@ class CandleRecognizer:
 
         # 涨跌幅百分比
         open_safe = bar.open if bar.open > 0 else 1e-9
-        percentage = math.log(bar.close / open_safe) * 100.0 if bar.close > 0 and bar.open > 0 else 0.0
+        percentage = (
+            math.log(bar.close / open_safe) * 100.0 if bar.close > 0 and bar.open > 0 else 0.0
+        )
 
         return CandleFeatures(
             is_rise=is_rise,
@@ -403,15 +421,11 @@ class CandleRecognizer:
 
         # 2. 波动扩张：min(range / atr / 3, 1)
         atr_safe = atr if atr > 0 else 1e-9
-        volatility_expansion = clamp01(
-            min(key_feat.range / atr_safe / BIG_BANG_RATIO, 1.0)
-        )
+        volatility_expansion = clamp01(min(key_feat.range / atr_safe / BIG_BANG_RATIO, 1.0))
 
         # 3. 量能放大：min(vol / avg_vol / 3, 1)
         avg_vol_safe = avg_vol if avg_vol > 0 else 1e-9
-        volume_surge = clamp01(
-            min(key_feat.volume / avg_vol_safe / BIG_BANG_RATIO, 1.0)
-        )
+        volume_surge = clamp01(min(key_feat.volume / avg_vol_safe / BIG_BANG_RATIO, 1.0))
 
         sub_scores = {
             "body_proportion": body_proportion,

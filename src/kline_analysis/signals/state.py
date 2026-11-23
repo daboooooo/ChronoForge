@@ -126,9 +126,7 @@ class PatternStateMachine:
         key = (self._status, event)
         new_state = _TRANSITIONS.get(key)
         if new_state is None:
-            raise StateTransitionError(
-                f"Illegal transition: {self._status.value} + {event.value}"
-            )
+            raise StateTransitionError(f"Illegal transition: {self._status.value} + {event.value}")
         self._status = new_state
         return new_state
 
@@ -196,9 +194,7 @@ class PatternStateManager(PatternStateManagerProtocol):
         """获取形态当前状态（未登记返回 ``DETECTED``）。"""
         return self.get_machine(pattern).status
 
-    def transition(
-        self, pattern: Pattern, event: PatternEvent
-    ) -> PatternStatus:
+    def transition(self, pattern: Pattern, event: PatternEvent) -> PatternStatus:
         """迁移形态状态。
 
         Args:

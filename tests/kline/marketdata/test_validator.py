@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -33,16 +33,24 @@ class TestOHLCLogic:
 
         with pytest.raises(DataValidationError, match="high.*low"):
             Bar(
-                timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc),
-                open=100, high=90, low=110, close=100, volume=10,
+                timestamp=datetime(2026, 1, 1, tzinfo=UTC),
+                open=100,
+                high=90,
+                low=110,
+                close=100,
+                volume=10,
             )
 
     def test_high_less_than_open(self):
         v = BarValidator()
         bars = [
             Bar(
-                timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc),
-                open=100, high=99, low=95, close=97, volume=10,
+                timestamp=datetime(2026, 1, 1, tzinfo=UTC),
+                open=100,
+                high=99,
+                low=95,
+                close=97,
+                volume=10,
             )
         ]
         result = v.validate(_bars_from(bars), MarketProfile.for_market(Market.CRYPTO))
@@ -52,8 +60,12 @@ class TestOHLCLogic:
         v = BarValidator()
         bars = [
             Bar(
-                timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc),
-                open=100, high=105, low=95, close=102, volume=10,
+                timestamp=datetime(2026, 1, 1, tzinfo=UTC),
+                open=100,
+                high=105,
+                low=95,
+                close=102,
+                volume=10,
             )
         ]
         result = v.validate(_bars_from(bars), MarketProfile.for_market(Market.CRYPTO))
@@ -74,7 +86,7 @@ class TestNaN:
 
         with pytest.raises(DataValidationError, match="NaN|Inf"):
             Bar(
-                timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc),
+                timestamp=datetime(2026, 1, 1, tzinfo=UTC),
                 open=math.nan,
                 high=105,
                 low=95,
@@ -88,8 +100,8 @@ class TestNaN:
         P0-1 后 NaN 在构造时拦截，改用时间戳重复作为首错误验证"不被掩盖"特性。
         """
         v = BarValidator()
-        ts1 = datetime(2026, 1, 1, tzinfo=timezone.utc)
-        ts2 = datetime(2026, 1, 1, 1, tzinfo=timezone.utc)
+        ts1 = datetime(2026, 1, 1, tzinfo=UTC)
+        ts2 = datetime(2026, 1, 1, 1, tzinfo=UTC)
         bars = [
             # bar[0] 时间戳重复,应报错
             Bar(timestamp=ts1, open=100, high=105, low=95, close=102, volume=10),
@@ -108,7 +120,7 @@ class TestNaN:
 class TestTimestamp:
     def test_duplicate_timestamp(self):
         v = BarValidator()
-        ts = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        ts = datetime(2026, 1, 1, tzinfo=UTC)
         bars = [
             Bar(timestamp=ts, open=100, high=105, low=95, close=102, volume=10),
             Bar(timestamp=ts, open=102, high=107, low=97, close=104, volume=12),
@@ -121,12 +133,20 @@ class TestTimestamp:
         v = BarValidator()
         bars = [
             Bar(
-                timestamp=datetime(2026, 1, 2, tzinfo=timezone.utc),
-                open=100, high=105, low=95, close=102, volume=10,
+                timestamp=datetime(2026, 1, 2, tzinfo=UTC),
+                open=100,
+                high=105,
+                low=95,
+                close=102,
+                volume=10,
             ),
             Bar(
-                timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc),
-                open=102, high=107, low=97, close=104, volume=12,
+                timestamp=datetime(2026, 1, 1, tzinfo=UTC),
+                open=102,
+                high=107,
+                low=97,
+                close=104,
+                volume=12,
             ),
         ]
         result = v.validate(_bars_from(bars), MarketProfile.for_market(Market.CRYPTO))
@@ -139,12 +159,20 @@ class TestGap:
         v = BarValidator()
         bars = [
             Bar(
-                timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc),
-                open=100, high=105, low=95, close=100, volume=10,
+                timestamp=datetime(2026, 1, 1, tzinfo=UTC),
+                open=100,
+                high=105,
+                low=95,
+                close=100,
+                volume=10,
             ),
             Bar(
-                timestamp=datetime(2026, 1, 1, 1, tzinfo=timezone.utc),
-                open=200, high=205, low=195, close=202, volume=10,
+                timestamp=datetime(2026, 1, 1, 1, tzinfo=UTC),
+                open=200,
+                high=205,
+                low=195,
+                close=202,
+                volume=10,
             ),
         ]
         result = v.validate(_bars_from(bars), MarketProfile.for_market(Market.CRYPTO))
@@ -158,8 +186,12 @@ class TestTradingHours:
         # CN 市场，UTC 04:30 = 北京时间 12:30（午休）
         bars = [
             Bar(
-                timestamp=datetime(2026, 1, 5, 4, 30, tzinfo=timezone.utc),
-                open=100, high=105, low=95, close=102, volume=10,
+                timestamp=datetime(2026, 1, 5, 4, 30, tzinfo=UTC),
+                open=100,
+                high=105,
+                low=95,
+                close=102,
+                volume=10,
             )
         ]
         result = v.validate(_bars_from(bars), MarketProfile.for_market(Market.CN))

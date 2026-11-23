@@ -7,11 +7,12 @@
 - 去重：唯一键 INSERT OR IGNORE
 - 上下文管理器与重复关闭安全性
 """
+
 from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -106,9 +107,7 @@ class TestPatternStoreSchema:
         assert db_path.exists()
 
         conn = sqlite3.connect(db_path)
-        tables = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table'"
-        ).fetchall()
+        tables = conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
         table_names = {t[0] for t in tables}
         assert "patterns" in table_names
         assert "signals" in table_names
@@ -193,9 +192,7 @@ class TestPatternStoreWrite:
     def test_store_pattern_extracts_entry_price(self, tmp_path):
         """entry_price 从 extra_data['neckline_rate'] 提取。"""
         store = PatternStore(tmp_path / "test.db")
-        store.store_pattern(
-            "BTCUSDT", "1d", 5, _make_pattern(), 155
-        )
+        store.store_pattern("BTCUSDT", "1d", 5, _make_pattern(), 155)
         row = store.query_patterns(symbol="BTCUSDT", timeframe="1d")[0]
         assert row["entry_price"] == pytest.approx(49500.0)
         assert row["breakout_level"] == pytest.approx(49300.0)
@@ -268,7 +265,7 @@ class TestPatternStoreWrite:
     def test_store_run_basic(self, tmp_path):
         """store_run 写入后可查询。"""
         store = PatternStore(tmp_path / "test.db")
-        run_time = datetime(2026, 8, 2, 12, 0, tzinfo=timezone.utc)
+        run_time = datetime(2026, 8, 2, 12, 0, tzinfo=UTC)
         store.store_run(
             symbol="BTCUSDT",
             timeframe="1d",
@@ -296,10 +293,15 @@ class TestStoreReplayResults:
         store = PatternStore(tmp_path / "test.db")
         results = [
             ReplayPattern(pattern=_make_pattern(end_index=150), first_seen_index=155),
-            ReplayPattern(pattern=_make_pattern(end_index=200, total_score=0.85), first_seen_index=205),
+            ReplayPattern(
+                pattern=_make_pattern(end_index=200, total_score=0.85), first_seen_index=205
+            ),
         ]
         n = store.store_replay_results(
-            symbol="BTCUSDT", timeframe="1d", results=results, bar_count=500,
+            symbol="BTCUSDT",
+            timeframe="1d",
+            results=results,
+            bar_count=500,
         )
         assert n == 2
         assert store.count_patterns("BTCUSDT", "1d") == 2
@@ -327,7 +329,10 @@ class TestStoreReplayResults:
             ReplayPattern(pattern=p, first_seen_index=155),  # 重复
         ]
         n = store.store_replay_results(
-            symbol="BTCUSDT", timeframe="1d", results=results, bar_count=300,
+            symbol="BTCUSDT",
+            timeframe="1d",
+            results=results,
+            bar_count=300,
         )
         # 旧逻辑返回 len(results)=2（错误），新逻辑返回实际写入 1
         assert n == 1
@@ -351,7 +356,9 @@ class TestStoreReplayResults:
         bad = ReplayPattern(pattern=None, first_seen_index=160)  # type: ignore[arg-type]
         try:
             store.store_replay_results(
-                symbol="BTCUSDT", timeframe="1d", results=[valid, bad],
+                symbol="BTCUSDT",
+                timeframe="1d",
+                results=[valid, bad],
             )
             assert False, "应抛出异常"
         except (AttributeError, TypeError):
@@ -420,28 +427,44 @@ class TestPatternStoreQuery:
         store = PatternStore(tmp_path / "test.db")
         # 不同类型、评分、index 范围的形态
         store.store_pattern(
-            "BTCUSDT", "1d", 5,
-            _make_pattern(ptype="head_shoulder_top", start_index=100, end_index=150, total_score=0.75),
+            "BTCUSDT",
+            "1d",
+            5,
+            _make_pattern(
+                ptype="head_shoulder_top", start_index=100, end_index=150, total_score=0.75
+            ),
             155,
         )
         store.store_pattern(
-            "BTCUSDT", "1d", 5,
+            "BTCUSDT",
+            "1d",
+            5,
             _make_pattern(ptype="double_top", start_index=200, end_index=250, total_score=0.85),
             255,
         )
         store.store_pattern(
-            "BTCUSDT", "1d", 5,
-            _make_pattern(ptype="head_shoulder_top", start_index=300, end_index=350, total_score=0.60),
+            "BTCUSDT",
+            "1d",
+            5,
+            _make_pattern(
+                ptype="head_shoulder_top", start_index=300, end_index=350, total_score=0.60
+            ),
             355,
         )
         store.store_pattern(
-            "BTCUSDT", "1d", 9,
-            _make_pattern(ptype="double_top", start_index=400, end_index=450, total_score=0.90, order=9),
+            "BTCUSDT",
+            "1d",
+            9,
+            _make_pattern(
+                ptype="double_top", start_index=400, end_index=450, total_score=0.90, order=9
+            ),
             459,
         )
         # 不同 symbol 的形态（应不参与 BTCUSDT 查询）
         store.store_pattern(
-            "ETHUSDT", "1d", 5,
+            "ETHUSDT",
+            "1d",
+            5,
             _make_pattern(ptype="double_top", start_index=100, end_index=150, total_score=0.95),
             155,
         )
@@ -466,9 +489,7 @@ class TestPatternStoreQuery:
 
     def test_query_by_min_score(self, store_with_data):
         """按 min_score 过滤。"""
-        results = store_with_data.query_patterns(
-            symbol="BTCUSDT", timeframe="1d", min_score=0.80
-        )
+        results = store_with_data.query_patterns(symbol="BTCUSDT", timeframe="1d", min_score=0.80)
         assert len(results) == 2  # 0.85 + 0.90
         for r in results:
             assert r["total_score"] >= 0.80
@@ -484,17 +505,13 @@ class TestPatternStoreQuery:
 
     def test_query_by_order_level(self, store_with_data):
         """按 order_level 过滤。"""
-        results = store_with_data.query_patterns(
-            symbol="BTCUSDT", timeframe="1d", order_level=9
-        )
+        results = store_with_data.query_patterns(symbol="BTCUSDT", timeframe="1d", order_level=9)
         assert len(results) == 1
         assert results[0]["order_level"] == 9
 
     def test_query_with_limit(self, store_with_data):
         """limit 限制返回条数。"""
-        results = store_with_data.query_patterns(
-            symbol="BTCUSDT", timeframe="1d", limit=2
-        )
+        results = store_with_data.query_patterns(symbol="BTCUSDT", timeframe="1d", limit=2)
         assert len(results) == 2
 
     def test_query_combined_filters(self, store_with_data):
@@ -528,23 +545,26 @@ class TestPatternStoreQuery:
             "BTCUSDT", "1d", _make_signal(direction=SignalDirection.SHORT, score=70.0)
         )
         store_with_data.store_signal(
-            "BTCUSDT", "1d",
-            _make_signal(signal_id="long1", direction=SignalDirection.LONG, score=80.0,
-                         index=160, entry_price=50000.0),
+            "BTCUSDT",
+            "1d",
+            _make_signal(
+                signal_id="long1",
+                direction=SignalDirection.LONG,
+                score=80.0,
+                index=160,
+                entry_price=50000.0,
+            ),
         )
-        longs = store_with_data.query_signals(
-            symbol="BTCUSDT", timeframe="1d", direction="long"
-        )
+        longs = store_with_data.query_signals(symbol="BTCUSDT", timeframe="1d", direction="long")
         assert len(longs) == 1
         assert longs[0]["direction"] == "long"
 
     def test_query_signals_by_score_and_index(self, store_with_data):
         """信号按 min_score + index 范围过滤。"""
+        store_with_data.store_signal("BTCUSDT", "1d", _make_signal(index=100, score=60.0))
         store_with_data.store_signal(
-            "BTCUSDT", "1d", _make_signal(index=100, score=60.0)
-        )
-        store_with_data.store_signal(
-            "BTCUSDT", "1d",
+            "BTCUSDT",
+            "1d",
             _make_signal(signal_id="s2", index=200, score=80.0, entry_price=50000.0),
         )
         results = store_with_data.query_signals(
@@ -568,7 +588,9 @@ class TestPatternStorePerformance:
         # 批量插入 1000 条
         for i in range(1000):
             store.store_pattern(
-                "BTCUSDT", "1d", 5,
+                "BTCUSDT",
+                "1d",
+                5,
                 _make_pattern(
                     ptype="double_top" if i % 2 == 0 else "head_shoulder_top",
                     start_index=i,

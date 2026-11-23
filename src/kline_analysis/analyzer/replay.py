@@ -224,9 +224,7 @@ class ReplayEngine:
         # 可能先于 order=9 的 confirm_index=95 事件处理，违反全局时间顺序。
         # 新逻辑为每个 order 维护独立的 active_points 列表，按全局事件序列
         # 依次激活，确保 first_seen_index 严格单调非降。
-        active_by_order: dict[int, list[ReversalPoint]] = {
-            order: [] for order in orders
-        }
+        active_by_order: dict[int, list[ReversalPoint]] = {order: [] for order in orders}
 
         for ev in events:
             order = ev.order

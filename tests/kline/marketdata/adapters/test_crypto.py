@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import patch
 
 import pytest
@@ -33,8 +33,8 @@ class TestFetchBars:
             bars = adapter.fetch_bars(
                 "BTC/USDT",
                 Timeframe.H1,
-                datetime(2023, 11, 14, tzinfo=timezone.utc),
-                datetime(2023, 11, 15, tzinfo=timezone.utc),
+                datetime(2023, 11, 14, tzinfo=UTC),
+                datetime(2023, 11, 15, tzinfo=UTC),
             )
         assert len(bars) == 2
         assert bars[0].open == 100
@@ -47,8 +47,8 @@ class TestFetchBars:
             bars = adapter.fetch_bars(
                 "BTC/USDT",
                 Timeframe.H1,
-                datetime(2023, 11, 14, tzinfo=timezone.utc),
-                datetime(2023, 11, 15, tzinfo=timezone.utc),
+                datetime(2023, 11, 14, tzinfo=UTC),
+                datetime(2023, 11, 15, tzinfo=UTC),
             )
         assert len(bars) == 0
 
@@ -70,9 +70,7 @@ class TestFetchOhlcvNanFilter:
             "MockExchange",
             (),
             {
-                "fetch_ohlcv": lambda self, *a, **kw: (
-                    raw_rows.pop(0) if raw_rows else []
-                ),
+                "fetch_ohlcv": lambda self, *a, **kw: raw_rows.pop(0) if raw_rows else [],
             },
         )()
         patcher = patch.object(adapter, "_get_exchange", return_value=mock_exchange)
@@ -92,8 +90,8 @@ class TestFetchOhlcvNanFilter:
             result = adapter._fetch_ohlcv(
                 "BTC/USDT",
                 "1h",
-                datetime(2023, 11, 14, tzinfo=timezone.utc),
-                datetime(2023, 11, 15, tzinfo=timezone.utc),
+                datetime(2023, 11, 14, tzinfo=UTC),
+                datetime(2023, 11, 15, tzinfo=UTC),
             )
             assert len(result) == 1, f"None 行应被过滤，实际返回 {len(result)} 行"
         finally:
@@ -113,12 +111,10 @@ class TestFetchOhlcvNanFilter:
             result = adapter._fetch_ohlcv(
                 "BTC/USDT",
                 "1h",
-                datetime(2023, 11, 14, tzinfo=timezone.utc),
-                datetime(2023, 11, 15, tzinfo=timezone.utc),
+                datetime(2023, 11, 14, tzinfo=UTC),
+                datetime(2023, 11, 15, tzinfo=UTC),
             )
-            assert len(result) == 1, (
-                f"含 NaN 的行应被过滤，期望 1 行，实际 {len(result)} 行"
-            )
+            assert len(result) == 1, f"含 NaN 的行应被过滤，期望 1 行，实际 {len(result)} 行"
             assert result[0][0] == 1700003600000  # 仅保留正常行
         finally:
             patcher.stop()
@@ -136,8 +132,8 @@ class TestFetchOhlcvNanFilter:
             result = adapter._fetch_ohlcv(
                 "BTC/USDT",
                 "1h",
-                datetime(2023, 11, 14, tzinfo=timezone.utc),
-                datetime(2023, 11, 15, tzinfo=timezone.utc),
+                datetime(2023, 11, 14, tzinfo=UTC),
+                datetime(2023, 11, 15, tzinfo=UTC),
             )
             assert len(result) == 1
             assert result[0][0] == 1700003600000
@@ -157,8 +153,8 @@ class TestFetchOhlcvNanFilter:
             result = adapter._fetch_ohlcv(
                 "BTC/USDT",
                 "1h",
-                datetime(2023, 11, 14, tzinfo=timezone.utc),
-                datetime(2023, 11, 15, tzinfo=timezone.utc),
+                datetime(2023, 11, 14, tzinfo=UTC),
+                datetime(2023, 11, 15, tzinfo=UTC),
             )
             assert len(result) == 1
         finally:
@@ -189,8 +185,8 @@ class TestCorporateActions:
         adapter = CryptoAdapter()
         actions = adapter.fetch_corporate_actions(
             "BTC/USDT",
-            datetime(2023, 1, 1, tzinfo=timezone.utc),
-            datetime(2023, 12, 31, tzinfo=timezone.utc),
+            datetime(2023, 1, 1, tzinfo=UTC),
+            datetime(2023, 12, 31, tzinfo=UTC),
         )
         assert actions == []
 

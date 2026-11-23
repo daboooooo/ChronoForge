@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import numpy as np
 import pytest
@@ -38,7 +38,7 @@ def _make_bars(
         trend: 每根 K 线价格增量（正=上涨趋势，负=下跌趋势）。
         volume_base: 基础成交量。
     """
-    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, tzinfo=UTC)
     bars: list[Bar] = []
     for i in range(n):
         ts = base + timedelta(hours=i)
@@ -93,7 +93,7 @@ def _make_vegas_result(
 
 def _make_bars_with_closes(closes: list[float], volume: float = 1000.0) -> BarArray:
     """根据收盘价列表构造 BarArray。"""
-    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, tzinfo=UTC)
     bars = [
         Bar(
             timestamp=base + timedelta(hours=i),
@@ -123,7 +123,7 @@ def _make_bars_with_idx_volume(
     随 idx_volume 变化，避免 ``_make_bars`` 中 ``volume_base + (i%10)*5`` 导致
     两种场景 vol/avg 比率相同的问题。
     """
-    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, tzinfo=UTC)
     bars = []
     for i in range(n):
         ts = base + timedelta(hours=i)
@@ -155,8 +155,11 @@ class TestVegasSignalScorer:
         vegas = _make_vegas_result(30)
         scorer = VegasSignalScorer()
         score = scorer.score(
-            bars, vegas, "A",
-            idx=10, direction=SignalDirection.LONG,
+            bars,
+            vegas,
+            "A",
+            idx=10,
+            direction=SignalDirection.LONG,
         )
         assert 0.0 <= score <= 100.0
 
@@ -167,8 +170,11 @@ class TestVegasSignalScorer:
         vegas = _make_vegas_result(30, states=states)
         scorer = VegasSignalScorer()
         score = scorer.score(
-            bars, vegas, "A",
-            idx=10, direction=SignalDirection.LONG,
+            bars,
+            vegas,
+            "A",
+            idx=10,
+            direction=SignalDirection.LONG,
         )
         # alignment=1.0 贡献 25 分
         assert score >= 25.0
@@ -180,8 +186,11 @@ class TestVegasSignalScorer:
         vegas = _make_vegas_result(30, states=states)
         scorer = VegasSignalScorer()
         score = scorer.score(
-            bars, vegas, "A",
-            idx=10, direction=SignalDirection.SHORT,
+            bars,
+            vegas,
+            "A",
+            idx=10,
+            direction=SignalDirection.SHORT,
         )
         assert score >= 25.0
 
@@ -191,13 +200,19 @@ class TestVegasSignalScorer:
         vegas = _make_vegas_result(30)
         scorer = VegasSignalScorer()
         score_low = scorer.score(
-            bars, vegas, "A",
-            idx=10, direction=SignalDirection.LONG,
+            bars,
+            vegas,
+            "A",
+            idx=10,
+            direction=SignalDirection.LONG,
             resonance_score=0.0,
         )
         score_high = scorer.score(
-            bars, vegas, "A",
-            idx=10, direction=SignalDirection.LONG,
+            bars,
+            vegas,
+            "A",
+            idx=10,
+            direction=SignalDirection.LONG,
             resonance_score=1.0,
         )
         # resonance 权重 20%，0→1 差 20 分
@@ -209,13 +224,19 @@ class TestVegasSignalScorer:
         vegas = _make_vegas_result(30)
         scorer = VegasSignalScorer()
         score_low = scorer.score(
-            bars, vegas, "A",
-            idx=10, direction=SignalDirection.LONG,
+            bars,
+            vegas,
+            "A",
+            idx=10,
+            direction=SignalDirection.LONG,
             pattern_score=0.0,
         )
         score_high = scorer.score(
-            bars, vegas, "A",
-            idx=10, direction=SignalDirection.LONG,
+            bars,
+            vegas,
+            "A",
+            idx=10,
+            direction=SignalDirection.LONG,
             pattern_score=1.0,
         )
         # pattern 权重 20%，0→1 差 20 分
@@ -224,44 +245,48 @@ class TestVegasSignalScorer:
     def test_volume_score_a_type_breakout(self):
         """A 类信号量能评分：放量越高分越高。"""
         # 高量能场景：idx=25 量为均量 2 倍（vol/avg=2.0 → 评分 1.0 满分）
-        bars_high_vol = _make_bars_with_idx_volume(
-            30, avg_volume=1000.0, idx=25, idx_volume=2000.0
-        )
+        bars_high_vol = _make_bars_with_idx_volume(30, avg_volume=1000.0, idx=25, idx_volume=2000.0)
         # 低量能场景：idx=25 量为均量 0.5 倍（vol/avg=0.5 → 评分 0.33）
-        bars_low_vol = _make_bars_with_idx_volume(
-            30, avg_volume=1000.0, idx=25, idx_volume=500.0
-        )
+        bars_low_vol = _make_bars_with_idx_volume(30, avg_volume=1000.0, idx=25, idx_volume=500.0)
         vegas = _make_vegas_result(30)
         scorer = VegasSignalScorer()
         score_high = scorer.score(
-            bars_high_vol, vegas, "A",
-            idx=25, direction=SignalDirection.LONG,
+            bars_high_vol,
+            vegas,
+            "A",
+            idx=25,
+            direction=SignalDirection.LONG,
         )
         score_low = scorer.score(
-            bars_low_vol, vegas, "A",
-            idx=25, direction=SignalDirection.LONG,
+            bars_low_vol,
+            vegas,
+            "A",
+            idx=25,
+            direction=SignalDirection.LONG,
         )
         assert score_high > score_low
 
     def test_volume_score_b_type_pullback(self):
         """B 类信号量能评分：缩量越高分越高。"""
         # 低量能场景：idx=25 量为均量 0.5 倍（vol/avg=0.5 → 评分 0.5）
-        bars_low_vol = _make_bars_with_idx_volume(
-            30, avg_volume=1000.0, idx=25, idx_volume=500.0
-        )
+        bars_low_vol = _make_bars_with_idx_volume(30, avg_volume=1000.0, idx=25, idx_volume=500.0)
         # 高量能场景：idx=25 量为均量 2 倍（vol/avg=2.0 → min 后为 1.0 → 评分 0）
-        bars_high_vol = _make_bars_with_idx_volume(
-            30, avg_volume=1000.0, idx=25, idx_volume=2000.0
-        )
+        bars_high_vol = _make_bars_with_idx_volume(30, avg_volume=1000.0, idx=25, idx_volume=2000.0)
         vegas = _make_vegas_result(30)
         scorer = VegasSignalScorer()
         score_low_vol = scorer.score(
-            bars_low_vol, vegas, "B",
-            idx=25, direction=SignalDirection.LONG,
+            bars_low_vol,
+            vegas,
+            "B",
+            idx=25,
+            direction=SignalDirection.LONG,
         )
         score_high_vol = scorer.score(
-            bars_high_vol, vegas, "B",
-            idx=25, direction=SignalDirection.LONG,
+            bars_high_vol,
+            vegas,
+            "B",
+            idx=25,
+            direction=SignalDirection.LONG,
         )
         # B 类缩量分高
         assert score_low_vol > score_high_vol
@@ -296,11 +321,17 @@ class TestVegasSignalGenerator:
         lower = np.full(n, 99.0)
         width = np.full(n, (105.0 - 99.0) / 102.0)
         states = [VegasState.ABOVE_UPPER] * n
-        vegas = _make_vegas_result(n, upper=upper, middle=middle, lower=lower, states=states, width=width)
+        vegas = _make_vegas_result(
+            n, upper=upper, middle=middle, lower=lower, states=states, width=width
+        )
         gen = VegasSignalGenerator(config=VegasSignalConfig(min_score=0.0))
         signals = gen.generate(bars, vegas)
         # 应产生 LONG 突破信号
-        long_signals = [s for s in signals if s.direction == SignalDirection.LONG and s.source == SignalSource.VEGAS_A]
+        long_signals = [
+            s
+            for s in signals
+            if s.direction == SignalDirection.LONG and s.source == SignalSource.VEGAS_A
+        ]
         assert len(long_signals) > 0
 
     def test_generate_signal_a_short_breakout(self):
@@ -313,10 +344,16 @@ class TestVegasSignalGenerator:
         lower = np.full(n, 95.0)
         width = np.full(n, (105.0 - 95.0) / 102.0)
         states = [VegasState.BELOW_LOWER] * n
-        vegas = _make_vegas_result(n, upper=upper, middle=middle, lower=lower, states=states, width=width)
+        vegas = _make_vegas_result(
+            n, upper=upper, middle=middle, lower=lower, states=states, width=width
+        )
         gen = VegasSignalGenerator(config=VegasSignalConfig(min_score=0.0))
         signals = gen.generate(bars, vegas)
-        short_signals = [s for s in signals if s.direction == SignalDirection.SHORT and s.source == SignalSource.VEGAS_A]
+        short_signals = [
+            s
+            for s in signals
+            if s.direction == SignalDirection.SHORT and s.source == SignalSource.VEGAS_A
+        ]
         assert len(short_signals) > 0
 
     def test_generate_signal_a_converging_filtered(self):
@@ -330,7 +367,9 @@ class TestVegasSignalGenerator:
         # width 持续缩小（收敛）
         width = np.array([0.06 - i * 0.001 for i in range(n)])
         states = [VegasState.ABOVE_UPPER] * n
-        vegas = _make_vegas_result(n, upper=upper, middle=middle, lower=lower, states=states, width=width)
+        vegas = _make_vegas_result(
+            n, upper=upper, middle=middle, lower=lower, states=states, width=width
+        )
         gen = VegasSignalGenerator(config=VegasSignalConfig(min_score=0.0))
         signals = gen.generate(bars, vegas)
         # 收敛时不应产出 A 类信号
@@ -340,7 +379,7 @@ class TestVegasSignalGenerator:
     def test_generate_signal_a_low_volume_filtered(self):
         """信号 A：量能不足（< 均量）时突破被过滤。"""
         # 前 20 根量能 2000，突破时量能 1000（< 均量）
-        base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        base = datetime(2026, 1, 1, tzinfo=UTC)
         bars = []
         for i in range(23):
             ts = base + timedelta(hours=i)
@@ -369,7 +408,9 @@ class TestVegasSignalGenerator:
         lower = np.full(n, 99.0)
         width = np.full(n, 0.0588)
         states = [VegasState.ABOVE_UPPER] * n
-        vegas = _make_vegas_result(n, upper=upper, middle=middle, lower=lower, states=states, width=width)
+        vegas = _make_vegas_result(
+            n, upper=upper, middle=middle, lower=lower, states=states, width=width
+        )
         gen = VegasSignalGenerator(config=VegasSignalConfig(min_score=0.0))
         signals = gen.generate(bars, vegas)
         a_signals = [s for s in signals if s.source == SignalSource.VEGAS_A]
@@ -378,7 +419,7 @@ class TestVegasSignalGenerator:
     def test_generate_signal_b_long_pullback(self):
         """信号 B：多头趋势中价格回踩上轨 + 缩量 + 阳线 → 产生 LONG 信号。"""
         # 价格在 104（接近上轨 105），缩量，阳线（close > open）
-        base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        base = datetime(2026, 1, 1, tzinfo=UTC)
         bars = []
         for i in range(30):
             ts = base + timedelta(hours=i)
@@ -423,10 +464,16 @@ class TestVegasSignalGenerator:
         width = np.full(n, (105.0 - 101.0) / 103.0)
         # state=INSIDE_UPPER_MID（多头回踩候选）
         states = [VegasState.INSIDE_UPPER_MID] * n
-        vegas = _make_vegas_result(n, upper=upper, middle=middle, lower=lower, states=states, width=width)
+        vegas = _make_vegas_result(
+            n, upper=upper, middle=middle, lower=lower, states=states, width=width
+        )
         gen = VegasSignalGenerator(config=VegasSignalConfig(min_score=0.0))
         signals = gen.generate(bars, vegas)
-        b_signals = [s for s in signals if s.source == SignalSource.VEGAS_B and s.direction == SignalDirection.LONG]
+        b_signals = [
+            s
+            for s in signals
+            if s.source == SignalSource.VEGAS_B and s.direction == SignalDirection.LONG
+        ]
         assert len(b_signals) > 0
 
     def test_generate_signal_c_crossover(self):
@@ -447,7 +494,9 @@ class TestVegasSignalGenerator:
             + [VegasState.CROSSING]
             + [VegasState.ABOVE_UPPER] * (n - cross_idx - 1)
         )
-        vegas = _make_vegas_result(n, upper=upper, middle=middle, lower=lower, states=states, width=width)
+        vegas = _make_vegas_result(
+            n, upper=upper, middle=middle, lower=lower, states=states, width=width
+        )
         gen = VegasSignalGenerator(config=VegasSignalConfig(min_score=0.0))
         signals = gen.generate(bars, vegas)
         c_signals = [s for s in signals if s.source == SignalSource.VEGAS_C]
@@ -466,7 +515,9 @@ class TestVegasSignalGenerator:
         lower = np.full(n, 99.0)
         width = np.full(n, 0.0588)
         states = [VegasState.ABOVE_UPPER] * n
-        vegas = _make_vegas_result(n, upper=upper, middle=middle, lower=lower, states=states, width=width)
+        vegas = _make_vegas_result(
+            n, upper=upper, middle=middle, lower=lower, states=states, width=width
+        )
         # min_score=99 → 几乎所有信号被过滤
         gen_high = VegasSignalGenerator(config=VegasSignalConfig(min_score=99.0))
         signals = gen_high.generate(bars, vegas)
@@ -482,7 +533,9 @@ class TestVegasSignalGenerator:
         lower = np.full(n, 99.0)
         width = np.full(n, 0.0588)
         states = [VegasState.ABOVE_UPPER] * n
-        vegas = _make_vegas_result(n, upper=upper, middle=middle, lower=lower, states=states, width=width)
+        vegas = _make_vegas_result(
+            n, upper=upper, middle=middle, lower=lower, states=states, width=width
+        )
 
         # 不传 patterns
         gen_no_pat = VegasSignalGenerator(config=VegasSignalConfig(min_score=0.0))
@@ -525,7 +578,9 @@ class TestVegasSignalGenerator:
         lower = np.full(n, 99.0)
         width = np.full(n, 0.0588)
         states = [VegasState.ABOVE_UPPER] * n
-        vegas = _make_vegas_result(n, upper=upper, middle=middle, lower=lower, states=states, width=width)
+        vegas = _make_vegas_result(
+            n, upper=upper, middle=middle, lower=lower, states=states, width=width
+        )
         gen = VegasSignalGenerator(config=VegasSignalConfig(min_score=0.0))
         signals = gen.generate(bars, vegas)
         assert len(signals) > 0
@@ -544,7 +599,9 @@ class TestVegasSignalGenerator:
         lower = np.full(n, 99.0)
         width = np.full(n, 0.0588)
         states = [VegasState.ABOVE_UPPER] * n
-        vegas = _make_vegas_result(n, upper=upper, middle=middle, lower=lower, states=states, width=width)
+        vegas = _make_vegas_result(
+            n, upper=upper, middle=middle, lower=lower, states=states, width=width
+        )
         gen = VegasSignalGenerator(config=VegasSignalConfig(min_score=0.0))
         signals = gen.generate(bars, vegas)
         sources = {s.source for s in signals}
@@ -561,7 +618,9 @@ class TestVegasSignalGenerator:
         lower = np.full(n, 99.0)
         width = np.full(n, 0.0588)
         states = [VegasState.ABOVE_UPPER] * n
-        vegas = _make_vegas_result(n, upper=upper, middle=middle, lower=lower, states=states, width=width)
+        vegas = _make_vegas_result(
+            n, upper=upper, middle=middle, lower=lower, states=states, width=width
+        )
         gen = VegasSignalGenerator(config=VegasSignalConfig(min_score=0.0))
         signals = gen.generate(bars, vegas)
         for sig in signals:
@@ -680,7 +739,7 @@ class TestWarmupSkip:
         closes = [100.0] * n
         bars = _make_bars_with_closes(closes, volume=2000.0)
         upper = np.full(n, np.nan)  # upper 全 NaN
-        lower = np.full(n, 95.0)    # lower 有效
+        lower = np.full(n, 95.0)  # lower 有效
         middle = np.full(n, 100.0)
         width = np.full(n, 0.1)
         diff = np.full(n, 5.0)

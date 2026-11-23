@@ -94,13 +94,9 @@ class Bar:
         for name in ("open", "high", "low", "close", "volume"):
             v = getattr(self, name)
             if math.isnan(v) or math.isinf(v):
-                raise DataValidationError(
-                    f"Bar {name} 包含 NaN/Inf: {v}"
-                )
+                raise DataValidationError(f"Bar {name} 包含 NaN/Inf: {v}")
         # amount 允许 None（未知成交额），但非 None 时校验 NaN/Inf
-        if self.amount is not None and (
-            math.isnan(self.amount) or math.isinf(self.amount)
-        ):
+        if self.amount is not None and (math.isnan(self.amount) or math.isinf(self.amount)):
             raise DataValidationError(f"Bar amount 包含 NaN/Inf: {self.amount}")
 
         if self.high < self.low:

@@ -7,19 +7,12 @@ envelope_convergence / envelope_breakout。
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from kline_analysis.marketdata.models import Bar, Timeframe
 from kline_analysis.patterns.models import PatternType
-from kline_analysis.structure.models import (
-    Envelope,
-    PointStatus,
-    PoleType,
-    ReversalPoint,
-    Segment,
-)
 from kline_analysis.patterns.zigzag.double_top_bottom import DoubleTopBottomRecognizer
 from kline_analysis.patterns.zigzag.dow_reversal import DowReversalRecognizer
 from kline_analysis.patterns.zigzag.envelope_breakout import (
@@ -32,6 +25,13 @@ from kline_analysis.patterns.zigzag.envelope_divergence import (
     EnvelopeDivergenceRecognizer,
 )
 from kline_analysis.patterns.zigzag.head_shoulder import HeadShoulderRecognizer
+from kline_analysis.structure.models import (
+    Envelope,
+    PointStatus,
+    PoleType,
+    ReversalPoint,
+    Segment,
+)
 
 
 def _bars_from_series(
@@ -42,7 +42,7 @@ def _bars_from_series(
 ) -> list[Bar]:
     """按 close 序列构造 K 线，high/low 各外扩 amplitude。"""
     if base_ts is None:
-        base_ts = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+        base_ts = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
     bars: list[Bar] = []
     for i, c in enumerate(closes):
         prev_c = closes[i - 1] if i > 0 else c
@@ -66,7 +66,7 @@ def _head_shoulder_top_bars() -> list[Bar]:
 
     每个峰/谷用单根 spike K 线突出，避免 ZigZag scanner 因并列 high 拒绝。
     """
-    base = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
     bars: list[Bar] = []
     # 60 根 K 线，默认 close=100；峰/谷处覆盖
     for i in range(60):
@@ -136,7 +136,7 @@ def test_head_shoulder_no_pattern_in_flat_market(build_ctx) -> None:
 
     from kline_analysis.marketdata.models import Bar, Timeframe
 
-    base = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
     bars = [
         Bar(
             timestamp=base + timedelta(hours=i),
@@ -202,15 +202,21 @@ def _hs_amplitude_distortion_bars(*, right_shoulder_close: float) -> list[Bar]:
     局部窗口（head 650 ± 500 bars）内平均振幅 ≈ 15 → 新阈值 ≈ 1.5。
     """
     n = 900
-    base = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
     closes = [100.0] * n
     # 前段大幅震荡（waypoint 线性插值）
     waypoints: list[tuple[int, float]] = [
-        (0, 1000.0), (15, 3000.0), (30, 1000.0), (45, 3000.0),
-        (60, 1000.0), (75, 3000.0), (90, 1000.0), (105, 3000.0),
+        (0, 1000.0),
+        (15, 3000.0),
+        (30, 1000.0),
+        (45, 3000.0),
+        (60, 1000.0),
+        (75, 3000.0),
+        (90, 1000.0),
+        (105, 3000.0),
         (170, 100.0),
     ]
-    for (i0, p0), (i1, p1) in zip(waypoints, waypoints[1:]):
+    for (i0, p0), (i1, p1) in zip(waypoints, waypoints[1:], strict=False):
         for i in range(i0, i1):
             closes[i] = p0 + (p1 - p0) * (i - i0) / (i1 - i0)
     # 低位填充小峰（中心 560/590，两侧线性回落至基线）
@@ -223,8 +229,7 @@ def _hs_amplitude_distortion_bars(*, right_shoulder_close: float) -> list[Bar]:
     closes[680] = right_shoulder_close  # 右肩
 
     bars: list[Bar] = []
-    peaks = {560: 108.0, 590: 110.0, 620: 112.0, 650: 122.0,
-             680: right_shoulder_close + 2.0}
+    peaks = {560: 108.0, 590: 110.0, 620: 112.0, 650: 122.0, 680: right_shoulder_close + 2.0}
     valleys = {575, 605, 635, 665, 700}
     for i in range(n):
         close = closes[i]
@@ -265,9 +270,7 @@ def test_head_shoulder_rejects_misaligned_shoulders_under_local_amplitude(
     bars = _hs_amplitude_distortion_bars(right_shoulder_close=101.0)
     ctx = build_ctx(bars=bars, order=5)
     patterns = HeadShoulderRecognizer(is_top=True).recognize(ctx)
-    assert patterns == [], (
-        "右肩 (high=103) 明显低于左肩 (high=112)，局部振幅阈值下不应识别为头肩顶"
-    )
+    assert patterns == [], "右肩 (high=103) 明显低于左肩 (high=112)，局部振幅阈值下不应识别为头肩顶"
 
 
 def test_head_shoulder_detects_aligned_shoulders_with_distortion_prefix(
@@ -294,7 +297,7 @@ def _head_shoulder_complex_top_bars() -> list[Bar]:
     内不被主头压制。复合区域 [22, 43]，中点 32：左肩距 22、右肩距
     24（对称）。
     """
-    base = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
     peaks = {10: 112.0, 22: 122.0, 29: 104.0, 36: 103.0, 43: 119.0, 56: 112.0}
     valleys = {0, 16, 27, 33, 40, 49, 62}
     bars: list[Bar] = []
@@ -347,7 +350,7 @@ def test_head_shoulder_complex_head_bottom_detected(build_ctx) -> None:
     COMPLEX_HEAD_TOLERANCE(3%)，次头会被聚类拒绝。故按相同相对结构
     直接构造：主头 78 @ idx22、次头 80 @ idx43（差 2.56% ≤ 3%）。
     """
-    base = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
     valleys = {10: 88.0, 22: 78.0, 29: 96.0, 36: 97.0, 43: 80.0, 56: 88.0}
     peaks = {0, 16, 27, 33, 40, 49, 62}
     bars: list[Bar] = []
@@ -391,7 +394,7 @@ def _head_shoulder_wide_head_bars() -> list[Bar]:
     但区域 [22, 70] 内含 9 个峰（含主/次头），超过区域点数上限，
     整个区域应被拒绝（文档 §2.1：再复杂的头部不应做头肩型）。
     """
-    base = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
     peaks = {10: 112.0, 22: 122.0, 70: 119.0, 83: 112.0}
     # 区域内小峰：6 个（22 与 70 之间），加主/次头共 9 个
     for idx in (28, 34, 40, 46, 52, 58, 64):
@@ -435,7 +438,7 @@ def test_head_shoulder_left_shoulder_backtracks_for_symmetry(build_ctx) -> None:
     会选中 idx22 导致对称性 (50-30)/(30-22)=2.5 崩塌、形态被否决；
     回溯后应选中对称的 idx10。
     """
-    base = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
     peaks = {10: 112.0, 22: 112.0, 30: 122.0, 50: 112.0}
     valleys = {0, 16, 26, 40, 60}
     bars: list[Bar] = []
@@ -490,7 +493,7 @@ def _head_shoulder_top_sloped_neckline_bars() -> list[Bar]:
     非 legacy 颈线 = 连接 (15, 96) 与 (30, 100) 的斜线，k > 0（下倾颈线，顶形态信号更强）。
     默认 low=104 保证两谷（96/100）都能被 scanner 检测为局部极小。
     """
-    base = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
     bars: list[Bar] = []
     for i in range(60):
         ts = base + timedelta(hours=i)
@@ -541,9 +544,7 @@ def test_head_shoulder_legacy_neckline_is_horizontal(build_ctx) -> None:
 
     ctx = build_ctx(bars=_head_shoulder_top_bars(), order=5)
     # 显式启用 legacy 颈线（v3 默认启用改进版颈线）
-    ctx = dataclasses.replace(
-        ctx, config=dataclasses.replace(ctx.config, is_legacy_neckline=True)
-    )
+    ctx = dataclasses.replace(ctx, config=dataclasses.replace(ctx.config, is_legacy_neckline=True))
     assert ctx.config.is_legacy_neckline is True
     patterns = HeadShoulderRecognizer(is_top=True).recognize(ctx)
     assert patterns
@@ -601,8 +602,10 @@ def test_head_shoulder_neckline_config_affects_output(build_ctx) -> None:
     assert pat_legacy[0].k == 0.0
     assert pat_sloped[0].k != 0.0
     # neckline_rate 不同（legacy 取肩平均，非 legacy 取右肩处颈线值）
-    assert abs(pat_legacy[0].extra_data["neckline_rate"]
-               - pat_sloped[0].extra_data["neckline_rate"]) > 1e-6
+    assert (
+        abs(pat_legacy[0].extra_data["neckline_rate"] - pat_sloped[0].extra_data["neckline_rate"])
+        > 1e-6
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -614,7 +617,7 @@ def _double_top_bars() -> list[Bar]:
     """构造双顶 K 线：head1 @ idx10 (high=112), head2 @ idx30 (high=112),
     中间谷 @ idx20 (low=96)。增加小峰和谷形成交替序列，使 head1/head2
     能通过 pole_peaks_valleys（argrelextrema, order=2）筛选为显著极点。"""
-    base = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
     bars: list[Bar] = []
     for i in range(50):
         ts = base + timedelta(hours=i)
@@ -738,7 +741,7 @@ def _dow_path_bars(key_points: dict[int, float], n: int) -> list[Bar]:
     单调过渡，无中间杂波极值；idx0 预垫略高于 V0，保证 V0 能被 order=3
     scanner 扫描为局部最小。
     """
-    base = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
     closes: list[float | None] = [None] * n
     for idx, price in key_points.items():
         closes[idx] = price
@@ -791,17 +794,17 @@ def _dow_2b_top_bars() -> list[Bar]:
     """
     return _dow_path_bars(
         {
-            0: 97.0,     # 预垫（高于 V0，保证 V0 为局部最小）
-            2: 96.0,     # V0 (LL, 首个谷)
-            6: 110.0,    # P1 (HH, 首个峰)
-            10: 100.0,   # V1 (HL)
-            16: 114.0,   # P2 (HH)
-            20: 104.0,   # V2 (HL)
-            26: 118.0,   # P3 (HH)
-            30: 110.0,   # V3 (HL, 趋势线上方)
-            36: 122.0,   # P4 (HH, 创新高 = 2B 突破点)
-            40: 98.0,    # V4 (LL, 跌破趋势线)
-            44: 100.0,   # 尾部上翘，保证 V4 被 scanner 检测为严格局部最小
+            0: 97.0,  # 预垫（高于 V0，保证 V0 为局部最小）
+            2: 96.0,  # V0 (LL, 首个谷)
+            6: 110.0,  # P1 (HH, 首个峰)
+            10: 100.0,  # V1 (HL)
+            16: 114.0,  # P2 (HH)
+            20: 104.0,  # V2 (HL)
+            26: 118.0,  # P3 (HH)
+            30: 110.0,  # V3 (HL, 趋势线上方)
+            36: 122.0,  # P4 (HH, 创新高 = 2B 突破点)
+            40: 98.0,  # V4 (LL, 跌破趋势线)
+            44: 100.0,  # 尾部上翘，保证 V4 被 scanner 检测为严格局部最小
         },
         48,
     )
@@ -834,7 +837,7 @@ def test_dow_2b_scores_in_unit_interval(build_ctx) -> None:
 
 def test_dow_2b_no_pattern_in_flat_market(build_ctx) -> None:
     """平坦市场不应识别出 2B。"""
-    base = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
     bars = [
         Bar(
             timestamp=base + timedelta(hours=i),
@@ -865,17 +868,17 @@ def _dow_123_top_bars() -> list[Bar]:
     """
     return _dow_path_bars(
         {
-            0: 97.0,     # 预垫
-            2: 96.0,     # V0 (LL)
-            6: 110.0,    # P1 (HH)
-            10: 100.0,   # V1 (HL)
-            16: 114.0,   # P2 (HH)
-            20: 104.0,   # V2 (HL)
-            26: 118.0,   # P3 (HH)
-            30: 106.0,   # V3 (HL, 跌破趋势线)
-            36: 116.0,   # P4 (LH, 反弹无力)
-            40: 102.0,   # V4 (LL, 再创新低)
-            44: 104.0,   # 尾部上翘，保证 V4 被 scanner 检测为严格局部最小
+            0: 97.0,  # 预垫
+            2: 96.0,  # V0 (LL)
+            6: 110.0,  # P1 (HH)
+            10: 100.0,  # V1 (HL)
+            16: 114.0,  # P2 (HH)
+            20: 104.0,  # V2 (HL)
+            26: 118.0,  # P3 (HH)
+            30: 106.0,  # V3 (HL, 跌破趋势线)
+            36: 116.0,  # P4 (LH, 反弹无力)
+            40: 102.0,  # V4 (LL, 再创新低)
+            44: 104.0,  # 尾部上翘，保证 V4 被 scanner 检测为严格局部最小
         },
         48,
     )
@@ -913,11 +916,16 @@ def test_dow_123_top_extra_data_fields(build_ctx) -> None:
     assert patterns
     p = patterns[0]
     required_keys = {
-        "break_point", "confirmation_point", "trend_strength",
-        "breakout_decisiveness", "trendline_angle_deg", "breakout_volume",
+        "break_point",
+        "confirmation_point",
+        "trend_strength",
+        "breakout_decisiveness",
+        "trendline_angle_deg",
+        "breakout_volume",
     }
-    assert required_keys.issubset(p.extra_data.keys()), \
+    assert required_keys.issubset(p.extra_data.keys()), (
         f"missing keys: {required_keys - set(p.extra_data.keys())}"
+    )
     # break_point 和 confirmation_point 结构
     assert "index" in p.extra_data["break_point"]
     assert "pole" in p.extra_data["break_point"]
@@ -961,7 +969,7 @@ def test_dow_123_bottom_detected(build_ctx) -> None:
 
 def test_dow_123_no_pattern_in_flat_market(build_ctx) -> None:
     """平坦市场不应识别出 123。"""
-    base = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
     bars = [
         Bar(
             timestamp=base + timedelta(hours=i),
@@ -993,7 +1001,7 @@ def _rising_channel_bars() -> list[Bar]:
     两线斜率相同（slope_ratio=1.0），peak.k=0.5 > 0.3 → rising_channel。
     中间 K 线固定在 105 附近，确保不形成假极点。
     """
-    base = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
     peak_idxs = {5, 15, 25, 35}
     valley_idxs = {10, 20, 30, 40}
     n = 45
@@ -1039,7 +1047,7 @@ def _triangle_bars() -> list[Bar]:
     valley.k(0.25) > peak.k(-0.25)，peak.k < 0 且 valley.k > 0 → triangle。
     中间 K 线固定在 110 附近，确保不形成假极点。
     """
-    base = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
     peak_idxs = {5, 15, 25, 35}
     valley_idxs = {10, 20, 30, 40}
     n = 45
@@ -1121,7 +1129,7 @@ def test_envelope_convergence_scores_in_unit_interval(build_ctx) -> None:
 
 def test_envelope_convergence_no_pattern_in_flat_market(build_ctx) -> None:
     """平坦市场只有水平线，应识别为旗形（缓和斜率）或无形态。"""
-    base = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
     bars = [
         Bar(
             timestamp=base + timedelta(hours=i),
@@ -1153,7 +1161,7 @@ def _rising_channel_high_price_bars() -> list[Bar]:
     若未归一化：k=0.5 > 0.3 → 误判为 rising_channel
     归一化后：k/price_ref = 0.5/1000 = 0.0005 < 0.003 → 正确判为 rising_flag
     """
-    base = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
     peak_idxs = {5, 15, 25, 35}
     valley_idxs = {10, 20, 30, 40}
     n = 45
@@ -1227,7 +1235,7 @@ def _envelope_breakout_bars() -> list[Bar]:
     - idx 37-39：横盘（low 逐根抬升避免产生新谷；high < 114 不产生新峰），
       确保 Peak36 保持为最新反转点
     """
-    base = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
     n = 40
     bars: list[Bar] = []
     for i in range(n):
@@ -1285,8 +1293,9 @@ def test_envelope_breakout_detected(build_ctx) -> None:
     # 检查类型格式
     valid_prefixes = ("just_broke_", "big_broke_", "near_")
     for p in patterns:
-        assert any(p.type.startswith(prefix) for prefix in valid_prefixes), \
+        assert any(p.type.startswith(prefix) for prefix in valid_prefixes), (
             f"unexpected pattern type: {p.type}"
+        )
         assert p.type.endswith("_envelope")
 
 
@@ -1307,23 +1316,32 @@ def test_envelope_breakout_extra_data_fields(build_ctx) -> None:
     assert patterns
     p = patterns[0]
     required_keys = {
-        "break_idx", "envelope_k", "envelope_b",
-        "envelope_start_index", "envelope_start_pole",
-        "envelope_end_index", "envelope_end_pole",
+        "break_idx",
+        "envelope_k",
+        "envelope_b",
+        "envelope_start_index",
+        "envelope_start_pole",
+        "envelope_end_index",
+        "envelope_end_pole",
         "breakout_level",  # 突破价位（= envelope_end_pole，避免 pattern.b 截距为负）
-        "breakout_strength", "segment_volatility",
-        "is_break", "is_approaching", "relative_distance",
+        "breakout_strength",
+        "segment_volatility",
+        "is_break",
+        "is_approaching",
+        "relative_distance",
     }
-    assert required_keys.issubset(p.extra_data.keys()), \
+    assert required_keys.issubset(p.extra_data.keys()), (
         f"missing keys: {required_keys - set(p.extra_data.keys())}"
+    )
     # breakout_level 必须为正（实际价格，非截距）
-    assert p.extra_data["breakout_level"] > 0, \
+    assert p.extra_data["breakout_level"] > 0, (
         f"breakout_level should be positive, got {p.extra_data['breakout_level']}"
+    )
 
 
 def test_envelope_breakout_no_pattern_in_flat_market(build_ctx) -> None:
     """平坦市场无显著包络线突破。"""
-    base = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
     bars = [
         Bar(
             timestamp=base + timedelta(hours=i),
@@ -1357,7 +1375,7 @@ def _rising_broadening_bars() -> list[Bar]:
     peak.k(1.0) > 0，valley.k(0.3) >= 0，valley.k < peak.k → rising_broadening。
     中间 K 线固定在 105 附近，确保不形成假极点。
     """
-    base = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
     peak_idxs = {5, 15, 25, 35}
     valley_idxs = {10, 20, 30, 40}
     n = 45
@@ -1403,7 +1421,7 @@ def _broadening_top_bars() -> list[Bar]:
     peak.k(1.0) > 0，valley.k(-1.0) < 0 → broadening_top。
     中间 K 线固定在 105 附近，确保不形成假极点。
     """
-    base = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
     peak_idxs = {5, 15, 25, 35}
     valley_idxs = {10, 20, 30, 40}
     n = 45
@@ -1449,7 +1467,7 @@ def _falling_broadening_bars() -> list[Bar]:
     peak.k(-0.3) <= 0，valley.k(-1.0) < 0，peak.k > valley.k → falling_broadening。
     中间 K 线固定在 105 附近，确保不形成假极点。
     """
-    base = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
     peak_idxs = {5, 15, 25, 35}
     valley_idxs = {10, 20, 30, 40}
     n = 45
@@ -1553,7 +1571,7 @@ def test_envelope_divergence_scores_in_unit_interval(build_ctx) -> None:
 
 def test_envelope_divergence_no_pattern_in_flat_market(build_ctx) -> None:
     """平坦市场不应识别出喇叭型形态。"""
-    base = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
     bars = [
         Bar(
             timestamp=base + timedelta(hours=i),
@@ -1611,7 +1629,7 @@ def _envelope_breakout_realtime_bars() -> list[Bar]:
     历史模式下 scanner 同样扫描 idx 31，但标记为 CONFIRMED，
     所有形态 has_tentative_points=False。
     """
-    base = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
     n = 35
     bars: list[Bar] = []
     for i in range(n):
@@ -1692,9 +1710,7 @@ def test_envelope_breakout_realtime_marks_tentative(build_ctx) -> None:
         # TENTATIVE 来源应为段终点，或包络线终点（新算法下无突破的包络线
         # 延伸至序列末尾拐点，实时模式下该拐点为 TENTATIVE）
         seg_end_tentative = p.end_index >= tentative_threshold
-        env_end_tentative = (
-            p.extra_data.get("envelope_end_index", -1) >= tentative_threshold
-        )
+        env_end_tentative = p.extra_data.get("envelope_end_index", -1) >= tentative_threshold
         assert seg_end_tentative or env_end_tentative, (
             f"TENTATIVE pattern end_index={p.end_index} (envelope_end_index="
             f"{p.extra_data.get('envelope_end_index')}) should be >= "
@@ -1792,9 +1808,7 @@ def test_envelope_breakout_multi_order(build_ctx, order) -> None:
             f"order={order}: total_score={p.total_score} out of [0,1]"
         )
         for key, v in p.sub_scores.items():
-            assert 0.0 <= v <= 1.0, (
-                f"order={order}: sub_score {key}={v} out of [0,1]"
-            )
+            assert 0.0 <= v <= 1.0, f"order={order}: sub_score {key}={v} out of [0,1]"
         # 类型格式校验
         valid_prefixes = ("just_broke_", "big_broke_", "near_")
         assert any(p.type.startswith(prefix) for prefix in valid_prefixes), (
@@ -1813,9 +1827,7 @@ def test_envelope_convergence_multi_order(build_ctx, order) -> None:
             f"order={order}: total_score={p.total_score} out of [0,1]"
         )
         for key, v in p.sub_scores.items():
-            assert 0.0 <= v <= 1.0, (
-                f"order={order}: sub_score {key}={v} out of [0,1]"
-            )
+            assert 0.0 <= v <= 1.0, f"order={order}: sub_score {key}={v} out of [0,1]"
 
 
 @pytest.mark.parametrize("order", [2, 3, 5, 8])
@@ -1829,9 +1841,7 @@ def test_envelope_divergence_multi_order(build_ctx, order) -> None:
             f"order={order}: total_score={p.total_score} out of [0,1]"
         )
         for key, v in p.sub_scores.items():
-            assert 0.0 <= v <= 1.0, (
-                f"order={order}: sub_score {key}={v} out of [0,1]"
-            )
+            assert 0.0 <= v <= 1.0, f"order={order}: sub_score {key}={v} out of [0,1]"
 
 
 @pytest.mark.parametrize("order", [2, 3, 5, 8])
@@ -1863,12 +1873,20 @@ class TestEnvelopeBreakoutFreshness:
         """水平峰线 y=110，穿峰 5/15/25（body=110），端点全部 CONFIRMED。"""
         return Envelope(
             start_point=ReversalPoint(
-                index=5, timestamp=0.0, pole=112.0, body=110.0,
-                pole_type=PoleType.HH, status=PointStatus.CONFIRMED,
+                index=5,
+                timestamp=0.0,
+                pole=112.0,
+                body=110.0,
+                pole_type=PoleType.HH,
+                status=PointStatus.CONFIRMED,
             ),
             end_point=ReversalPoint(
-                index=25, timestamp=0.0, pole=112.0, body=110.0,
-                pole_type=PoleType.LH, status=PointStatus.CONFIRMED,
+                index=25,
+                timestamp=0.0,
+                pole=112.0,
+                body=110.0,
+                pole_type=PoleType.LH,
+                status=PointStatus.CONFIRMED,
             ),
             k=0.0,
             b=110.0,
@@ -1879,18 +1897,30 @@ class TestEnvelopeBreakoutFreshness:
     def _rising_segment(start_idx: int, end_idx: int, end_pole: float, end_body: float) -> Segment:
         """上升段：谷(start_idx) → 峰(end_idx)，极点线拟合 k/b。"""
         start = ReversalPoint(
-            index=start_idx, timestamp=0.0, pole=98.0, body=100.0,
-            pole_type=PoleType.LL, status=PointStatus.CONFIRMED,
+            index=start_idx,
+            timestamp=0.0,
+            pole=98.0,
+            body=100.0,
+            pole_type=PoleType.LL,
+            status=PointStatus.CONFIRMED,
         )
         end = ReversalPoint(
-            index=end_idx, timestamp=0.0, pole=end_pole, body=end_body,
-            pole_type=PoleType.HH, status=PointStatus.CONFIRMED,
+            index=end_idx,
+            timestamp=0.0,
+            pole=end_pole,
+            body=end_body,
+            pole_type=PoleType.HH,
+            status=PointStatus.CONFIRMED,
         )
         k = (end_pole - 98.0) / (end_idx - start_idx)
         b = 98.0 - k * start_idx
         return Segment(
-            start_point=start, end_point=end, direction="rising",
-            k=k, b=b, volatility=0.05,
+            start_point=start,
+            end_point=end,
+            direction="rising",
+            k=k,
+            b=b,
+            volatility=0.05,
         )
 
     def test_stale_break_filtered(self, build_ctx) -> None:
@@ -1975,28 +2005,40 @@ def test_envelope_breakout_excludes_touch_pivot_segment(build_ctx) -> None:
     # 峰线 y=115 触点 [5,15,25]；构造终于触点 Peak15 的上升段（旧逻辑下
     # rel_dist≈0 必然产出 near —— 同义反复误报）
     start = ReversalPoint(
-        index=10, timestamp=0.0, pole=100.0, body=101.0,
-        pole_type=PoleType.LL, status=PointStatus.CONFIRMED,
+        index=10,
+        timestamp=0.0,
+        pole=100.0,
+        body=101.0,
+        pole_type=PoleType.LL,
+        status=PointStatus.CONFIRMED,
     )
     end = ReversalPoint(
-        index=15, timestamp=0.0, pole=115.0, body=113.0,
-        pole_type=PoleType.LH, status=PointStatus.CONFIRMED,
+        index=15,
+        timestamp=0.0,
+        pole=115.0,
+        body=113.0,
+        pole_type=PoleType.LH,
+        status=PointStatus.CONFIRMED,
     )
     seg = Segment(
-        start_point=start, end_point=end, direction="rising",
-        k=3.0, b=70.0, volatility=0.05,
+        start_point=start,
+        end_point=end,
+        direction="rising",
+        k=3.0,
+        b=70.0,
+        volatility=0.05,
     )
     # 从真实 ctx 中取出峰包络线（y=115，touch_pivots=[5,15,25]）
     peak_env = next(
-        e for e in ctx.envelopes
+        e
+        for e in ctx.envelopes
         if e.start_point.pole_type in (PoleType.HH, PoleType.LH)
         and 15 in {p.index for p in e.touch_pivots}
     )
     ctx = replace(ctx, segments=[seg], envelopes=[peak_env])
     patterns = EnvelopeBreakoutRecognizer().recognize(ctx)
     assert patterns == [], (
-        f"构成包络线的触点段不应产出形态，实际得到 "
-        f"{[(p.type, p.end_index) for p in patterns]}"
+        f"构成包络线的触点段不应产出形态，实际得到 {[(p.type, p.end_index) for p in patterns]}"
     )
 
 

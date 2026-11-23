@@ -84,8 +84,12 @@ class EnvelopeConvergenceRecognizer(PatternRecognizer):
         for peak in peaks:
             for valley in valleys:
                 # 去重：同一 (peak_start, peak_end, valley_start, valley_end) 只处理一次
-                key = (peak.start_point.index, peak.end_point.index,
-                       valley.start_point.index, valley.end_point.index)
+                key = (
+                    peak.start_point.index,
+                    peak.end_point.index,
+                    valley.start_point.index,
+                    valley.end_point.index,
+                )
                 if key in seen_pairs:
                     continue
                 seen_pairs.add(key)
@@ -127,7 +131,9 @@ class EnvelopeConvergenceRecognizer(PatternRecognizer):
             return None
 
         return self._build_pattern(
-            ctx, peak=peak, valley=valley,
+            ctx,
+            peak=peak,
+            valley=valley,
             pattern_type=pattern_type,
             overlap_ratio=overlap_ratio,
             overlap_start=overlap_start,
@@ -240,10 +246,7 @@ class EnvelopeConvergenceRecognizer(PatternRecognizer):
         end_ts = bar_timestamp(ctx.bars, end_index)
 
         # 段数：用形态覆盖区间内的反转点数估算（粗略）
-        pts_in_range = [
-            p for p in ctx.reversal_points
-            if start_index <= p.index <= end_index
-        ]
+        pts_in_range = [p for p in ctx.reversal_points if start_index <= p.index <= end_index]
         segments_count = max(len(pts_in_range) - 1, 1)
 
         tentative = envelope_pair_involved_tentative(peak, valley)
@@ -261,7 +264,8 @@ class EnvelopeConvergenceRecognizer(PatternRecognizer):
             sub_scores=sub_scores,
             total_score=total,
             extra_data=envelope_pair_extra_data(
-                peak, valley,
+                peak,
+                valley,
                 {
                     "overlap_ratio": overlap_ratio,
                     "convergence_degree": convergence_degree,

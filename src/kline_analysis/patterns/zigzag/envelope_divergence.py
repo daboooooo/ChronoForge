@@ -38,7 +38,6 @@ from ._common import (
 
 if TYPE_CHECKING:
     from ..context import RecognitionContext
-    from ..marketdata.bar_array import BarArray
 
 
 # 5 维评分权重（chart_patterns_reference.md §3.1.5 评分表 + 第 717 行喇叭型建议）
@@ -120,8 +119,12 @@ class EnvelopeDivergenceRecognizer(PatternRecognizer):
         seen_pairs: set[tuple[int, int, int, int]] = set()
         for peak in peaks:
             for valley in valleys:
-                key = (peak.start_point.index, peak.end_point.index,
-                       valley.start_point.index, valley.end_point.index)
+                key = (
+                    peak.start_point.index,
+                    peak.end_point.index,
+                    valley.start_point.index,
+                    valley.end_point.index,
+                )
                 if key in seen_pairs:
                     continue
                 seen_pairs.add(key)
@@ -168,7 +171,9 @@ class EnvelopeDivergenceRecognizer(PatternRecognizer):
             return None
 
         return self._build_envelope_pattern(
-            ctx, peak=peak, valley=valley,
+            ctx,
+            peak=peak,
+            valley=valley,
             pattern_type=pattern_type,
             overlap_ratio=overlap_ratio,
             overlap_start=overlap_start,
@@ -227,9 +232,7 @@ class EnvelopeDivergenceRecognizer(PatternRecognizer):
         )
         duration_score = clamp01(index_span / DURATION_FULL_SCORE_SPAN)
         # 5. 振幅扩张率
-        amplitude_expansion = self._amplitude_expansion(
-            peak, valley, overlap_start, overlap_end
-        )
+        amplitude_expansion = self._amplitude_expansion(peak, valley, overlap_start, overlap_end)
 
         sub_scores = {
             "overlap_ratio": overlap_score,
@@ -246,10 +249,7 @@ class EnvelopeDivergenceRecognizer(PatternRecognizer):
         start_ts = bar_timestamp(ctx.bars, start_index)
         end_ts = bar_timestamp(ctx.bars, end_index)
 
-        pts_in_range = [
-            p for p in ctx.reversal_points
-            if start_index <= p.index <= end_index
-        ]
+        pts_in_range = [p for p in ctx.reversal_points if start_index <= p.index <= end_index]
         segments_count = max(len(pts_in_range) - 1, 1)
         tentative = envelope_pair_involved_tentative(peak, valley)
 
@@ -266,7 +266,8 @@ class EnvelopeDivergenceRecognizer(PatternRecognizer):
             sub_scores=sub_scores,
             total_score=total,
             extra_data=envelope_pair_extra_data(
-                peak, valley,
+                peak,
+                valley,
                 {
                     "overlap_ratio": overlap_ratio,
                     "divergence_degree": divergence_degree,
@@ -388,8 +389,7 @@ class EnvelopeDivergenceRecognizer(PatternRecognizer):
 
         # 峰递增验证（允许最多 1 个非递增点，容忍小幅噪音）
         non_increasing = sum(
-            1 for i in range(1, len(w_peaks))
-            if w_peaks[i].pole <= w_peaks[i - 1].pole
+            1 for i in range(1, len(w_peaks)) if w_peaks[i].pole <= w_peaks[i - 1].pole
         )
         if non_increasing > 1:
             return None
@@ -398,8 +398,7 @@ class EnvelopeDivergenceRecognizer(PatternRecognizer):
         # 2 个谷：不允许严格上升（必须水平或递减）
         # 3+ 个谷：允许 1 个严格上升（容忍噪音）
         increasing_valleys = sum(
-            1 for i in range(1, len(w_valleys))
-            if w_valleys[i].pole > w_valleys[i - 1].pole
+            1 for i in range(1, len(w_valleys)) if w_valleys[i].pole > w_valleys[i - 1].pole
         )
         max_allowed_inc = 1 if len(w_valleys) >= 3 else 0
         if increasing_valleys > max_allowed_inc:
@@ -432,9 +431,9 @@ class EnvelopeDivergenceRecognizer(PatternRecognizer):
         # 前置上升趋势：前一个峰不应比首峰高 5% 以上
         # 喇叭顶"绝少在底部出现"（§3.1.1(4)），之前应有上升过程
         before_peaks = [
-            p for p in confirmed
-            if p.index < window[0].index
-            and p.pole_type in (PoleType.HH, PoleType.LH)
+            p
+            for p in confirmed
+            if p.index < window[0].index and p.pole_type in (PoleType.HH, PoleType.LH)
         ]
         if before_peaks:
             if before_peaks[-1].pole > first_peak.pole * 1.05:

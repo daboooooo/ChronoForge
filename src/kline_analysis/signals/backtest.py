@@ -15,6 +15,7 @@
 - ``aggregate_by_score_tier``：按信号 score 分层（>=70 / 50-70 / <50）
 - ``aggregate_by_pattern_type``：按 pattern_type 分组
 """
+
 from __future__ import annotations
 
 import json
@@ -32,7 +33,8 @@ from kline_analysis.signals.models import TRADABLE_THRESHOLD, VALID_THRESHOLD
 @dataclass(frozen=True)
 class BacktestBar:
     """回测用 K 线（从 JSON 加载）。"""
-    time: int       # UNIX 秒
+
+    time: int  # UNIX 秒
     open: float
     high: float
     low: float
@@ -49,10 +51,11 @@ class BacktestSignal:
     回测从此时刻起算持有期。未指定时 ``__post_init__`` 回退到 ``timestamp``，
     避免默认 0.0 导致回测从数据集起点起算（look-ahead bias）。
     """
+
     signal_id: str
     index: int
     timestamp: float
-    direction: str          # "long" / "short"（neutral 已过滤）
+    direction: str  # "long" / "short"（neutral 已过滤）
     source: str
     score: float
     pattern_type: str
@@ -72,29 +75,31 @@ class BacktestSignal:
 @dataclass(frozen=True)
 class BacktestResult:
     """单信号回测结果。"""
+
     signal_id: str
     direction: str
     entry_price: float
     exit_price: float
-    pnl_pct: float          # 收益百分比（LONG: (exit-entry)/entry; SHORT: (entry-exit)/entry）
-    is_win: bool            # pnl_pct > 0
-    hold_bars: int          # 实际持有根数
-    strategy: str           # 策略名（"fixed_hold" / "sl_tp"）
-    exit_reason: str        # 退出原因（"hold_expired" / "stop_loss" / "take_profit"）
+    pnl_pct: float  # 收益百分比（LONG: (exit-entry)/entry; SHORT: (entry-exit)/entry）
+    is_win: bool  # pnl_pct > 0
+    hold_bars: int  # 实际持有根数
+    strategy: str  # 策略名（"fixed_hold" / "sl_tp"）
+    exit_reason: str  # 退出原因（"hold_expired" / "stop_loss" / "take_profit"）
 
 
 @dataclass(frozen=True)
 class BacktestStats:
     """回测统计汇总。"""
+
     total: int
     wins: int
     losses: int
-    win_rate: float           # wins / total
-    avg_pnl_pct: float        # 平均收益百分比
-    avg_win_pct: float        # 平均盈利百分比
-    avg_loss_pct: float       # 平均亏损百分比（负数）
+    win_rate: float  # wins / total
+    avg_pnl_pct: float  # 平均收益百分比
+    avg_win_pct: float  # 平均盈利百分比
+    avg_loss_pct: float  # 平均亏损百分比（负数）
     profit_loss_ratio: float  # avg_win_pct / abs(avg_loss_pct)；无亏损时为 inf
-    expectancy: float         # 期望值 = win_rate * avg_win - (1-win_rate) * |avg_loss|
+    expectancy: float  # 期望值 = win_rate * avg_win - (1-win_rate) * |avg_loss|
 
 
 # ---------------------------------------------------------------------------
@@ -146,9 +151,7 @@ def load_backtest_data(
     """
     raw = json.loads(json_path.read_text())
 
-    bars = [
-        _parse_backtest_bar(b) for b in raw.get("ohlc", [])
-    ]
+    bars = [_parse_backtest_bar(b) for b in raw.get("ohlc", [])]
 
     signals = [
         BacktestSignal(
@@ -282,39 +285,55 @@ def backtest_sl_tp(
             if sl is not None and bar.low <= sl:
                 exit_price = sl
                 return BacktestResult(
-                    signal_id=signal.signal_id, direction=signal.direction,
-                    entry_price=entry_price, exit_price=exit_price,
+                    signal_id=signal.signal_id,
+                    direction=signal.direction,
+                    entry_price=entry_price,
+                    exit_price=exit_price,
                     pnl_pct=(exit_price - entry_price) / entry_price,
-                    is_win=False, hold_bars=offset,
-                    strategy="sl_tp", exit_reason="stop_loss",
+                    is_win=False,
+                    hold_bars=offset,
+                    strategy="sl_tp",
+                    exit_reason="stop_loss",
                 )
             if tp is not None and bar.high >= tp:
                 exit_price = tp
                 return BacktestResult(
-                    signal_id=signal.signal_id, direction=signal.direction,
-                    entry_price=entry_price, exit_price=exit_price,
+                    signal_id=signal.signal_id,
+                    direction=signal.direction,
+                    entry_price=entry_price,
+                    exit_price=exit_price,
                     pnl_pct=(exit_price - entry_price) / entry_price,
-                    is_win=True, hold_bars=offset,
-                    strategy="sl_tp", exit_reason="take_profit",
+                    is_win=True,
+                    hold_bars=offset,
+                    strategy="sl_tp",
+                    exit_reason="take_profit",
                 )
         else:  # short
             if sl is not None and bar.high >= sl:
                 exit_price = sl
                 return BacktestResult(
-                    signal_id=signal.signal_id, direction=signal.direction,
-                    entry_price=entry_price, exit_price=exit_price,
+                    signal_id=signal.signal_id,
+                    direction=signal.direction,
+                    entry_price=entry_price,
+                    exit_price=exit_price,
                     pnl_pct=(entry_price - exit_price) / entry_price,
-                    is_win=False, hold_bars=offset,
-                    strategy="sl_tp", exit_reason="stop_loss",
+                    is_win=False,
+                    hold_bars=offset,
+                    strategy="sl_tp",
+                    exit_reason="stop_loss",
                 )
             if tp is not None and bar.low <= tp:
                 exit_price = tp
                 return BacktestResult(
-                    signal_id=signal.signal_id, direction=signal.direction,
-                    entry_price=entry_price, exit_price=exit_price,
+                    signal_id=signal.signal_id,
+                    direction=signal.direction,
+                    entry_price=entry_price,
+                    exit_price=exit_price,
                     pnl_pct=(entry_price - exit_price) / entry_price,
-                    is_win=True, hold_bars=offset,
-                    strategy="sl_tp", exit_reason="take_profit",
+                    is_win=True,
+                    hold_bars=offset,
+                    strategy="sl_tp",
+                    exit_reason="take_profit",
                 )
 
     # 未触发 SL/TP，按 max_hold 收盘价平仓
@@ -328,11 +347,15 @@ def backtest_sl_tp(
         pnl_pct = (entry_price - exit_price) / entry_price
 
     return BacktestResult(
-        signal_id=signal.signal_id, direction=signal.direction,
-        entry_price=entry_price, exit_price=exit_price,
-        pnl_pct=pnl_pct, is_win=pnl_pct > 0,
+        signal_id=signal.signal_id,
+        direction=signal.direction,
+        entry_price=entry_price,
+        exit_price=exit_price,
+        pnl_pct=pnl_pct,
+        is_win=pnl_pct > 0,
         hold_bars=exit_idx - start_idx,
-        strategy="sl_tp", exit_reason="hold_expired",
+        strategy="sl_tp",
+        exit_reason="hold_expired",
     )
 
 
@@ -360,10 +383,15 @@ def aggregate_stats(results: list[BacktestResult]) -> BacktestStats:
     expectancy = win_rate * avg_win - (1 - win_rate) * abs(avg_loss)
 
     return BacktestStats(
-        total=total, wins=len(wins), losses=len(losses),
-        win_rate=win_rate, avg_pnl_pct=avg_pnl,
-        avg_win_pct=avg_win, avg_loss_pct=avg_loss,
-        profit_loss_ratio=pl_ratio, expectancy=expectancy,
+        total=total,
+        wins=len(wins),
+        losses=len(losses),
+        win_rate=win_rate,
+        avg_pnl_pct=avg_pnl,
+        avg_win_pct=avg_win,
+        avg_loss_pct=avg_loss,
+        profit_loss_ratio=pl_ratio,
+        expectancy=expectancy,
     )
 
 

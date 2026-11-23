@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import numpy as np
 
@@ -12,7 +12,7 @@ from kline_analysis.marketdata.models import Bar, Timeframe
 
 
 def _make_bars(n: int = 200) -> BarArray:
-    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, tzinfo=UTC)
     bars = []
     price = 100.0
     for i in range(n):
@@ -144,9 +144,7 @@ class TestWarmupStateClassification:
         vegas = result.metadata["result"]
         warmup_end = 168
         for i in range(warmup_end):
-            assert np.isnan(vegas.diff[i]), (
-                f"warmup 期 idx={i} diff 应为 NaN，got {vegas.diff[i]}"
-            )
+            assert np.isnan(vegas.diff[i]), f"warmup 期 idx={i} diff 应为 NaN，got {vegas.diff[i]}"
 
     def test_post_warmup_states_not_all_crossing(self):
         """warmup 结束后状态不再全部为 CROSSING（至少出现一种非 CROSSING 状态）。

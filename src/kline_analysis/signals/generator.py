@@ -116,10 +116,7 @@ class SignalGenerator(SignalGeneratorProtocol):
                 continue
 
             # 2. （Phase 2）状态过滤：跳过已处理形态避免重复产出信号
-            if (
-                self._state_manager is not None
-                and self._state_manager.is_processed(pattern)
-            ):
+            if self._state_manager is not None and self._state_manager.is_processed(pattern):
                 continue
 
             # 3. 突破确认
@@ -128,11 +125,8 @@ class SignalGenerator(SignalGeneratorProtocol):
                 continue
 
             # 4. （Phase 2）假突破检测：命中时迁移至 FAILED
-            if (
-                self._false_breakout_detector is not None
-                and self._false_breakout_detector.detect(
-                    pattern, bars, result
-                )
+            if self._false_breakout_detector is not None and self._false_breakout_detector.detect(
+                pattern, bars, result
             ):
                 if self._state_manager is not None:
                     self._state_manager.transition(pattern, PatternEvent.FAIL)
@@ -184,7 +178,10 @@ class SignalGenerator(SignalGeneratorProtocol):
         """
 
         signals = self.generate(
-            patterns, indicators, bars, profile,
+            patterns,
+            indicators,
+            bars,
+            profile,
             resonance_score=resonance_score,
         )
         return self._combiner.combine_by_direction(signals)

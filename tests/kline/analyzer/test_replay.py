@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import numpy as np
 import pytest
@@ -34,7 +34,7 @@ from kline_analysis.structure.scanner import ZigZagScanner
 
 def _make_sine_bars(n: int = 100, base_price: float = 100.0) -> BarArray:
     """正弦波 K 线：波峰在 i%20=5，波谷在 i%20=15。"""
-    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, tzinfo=UTC)
     bars: list[Bar] = []
     for i in range(n):
         ts = base + timedelta(hours=i)
@@ -280,9 +280,9 @@ class TestReplayNoLookAhead:
             )
 
     def test_first_seen_equals_end_plus_order(self, full_engine, bars200):
-        """全量已确认子集下 first_seen >= min(end_index + max(1, order-1), n-1)（无 look-ahead 不变式）。
+        """全量已确认子集下 first_seen >= min(end_index + max(1, order-1), n-1)。
 
-        形态不能在其最后反转点确认之前可见。当触发事件恰为末段反转点时
+        无 look-ahead 不变式：形态不能在其最后反转点确认之前可见。当触发事件恰为末段反转点时
         取等式（``first_seen == end + effective_order``）；envelope 类形态可能依赖更早的
         envelope 端点，导致 ``first_seen > end + effective_order``（合法，非 look-ahead）。
         末段 effective_order 根内的反转点 confirm_index 被 n-1 截断。

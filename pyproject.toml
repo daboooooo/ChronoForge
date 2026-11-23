@@ -74,3 +74,9 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+# kline_analysis 迁移代码沿用 (str, Enum) 风格；StrEnum 的 str() 语义有差异，不做行为性迁移
+"src/kline_analysis/**" = ["UP042"]
+# 测试中 assert False 作为显式失败标记（沿用 kline-analysis 原约定）
+"tests/**" = ["B011"]

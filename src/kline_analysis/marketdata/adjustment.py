@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Literal
 
 from ..exceptions import DataValidationError
@@ -51,10 +51,8 @@ def adjust_bars_forward(bars: BarArray, actions: list[CorporateAction]) -> BarAr
     normalized_actions: list[CorporateAction] = []
     for action in actions:
         if action.timestamp.tzinfo is None:
-            raise DataValidationError(
-                "action.timestamp must be tz-aware, got naive datetime"
-            )
-        norm_ts = action.timestamp.astimezone(timezone.utc)
+            raise DataValidationError("action.timestamp must be tz-aware, got naive datetime")
+        norm_ts = action.timestamp.astimezone(UTC)
         normalized_actions.append(replace(action, timestamp=norm_ts))
 
     # 按时间升序排列事件

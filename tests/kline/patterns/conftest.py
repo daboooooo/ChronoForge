@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import numpy as np
 import pytest
@@ -35,7 +35,7 @@ def make_bar_seq() -> Callable[..., list[Bar]]:
         base_ts: datetime | None = None,
     ) -> list[Bar]:
         if base_ts is None:
-            base_ts = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+            base_ts = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
         bars: list[Bar] = []
         for i, c in enumerate(closes):
             ts = base_ts + timedelta(hours=i)

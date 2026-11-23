@@ -13,15 +13,18 @@
         [--data-dir ui/data] [--files BTC_USDT-1d_order5.json ...] \\
         [--hold-bars 10] [--orders 5 9 13]
 """
+
 from __future__ import annotations
 
 import argparse
 import json
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "src"))
+
+import numpy as np
 
 from kline_analysis.analyzer.replay import ReplayEngine
 from kline_analysis.indicators.atr import ATR
@@ -37,8 +40,8 @@ from kline_analysis.patterns.registry import create_default_registry
 from kline_analysis.signals.backtest import (
     BacktestBar,
     BacktestSignal,
-    backtest_fixed_hold,
     aggregate_stats,
+    backtest_fixed_hold,
 )
 from kline_analysis.signals.breakout import BreakoutConfirmator
 from kline_analysis.signals.combiner import SignalCombiner
@@ -47,9 +50,6 @@ from kline_analysis.signals.models import TRADABLE_THRESHOLD, VALID_THRESHOLD
 from kline_analysis.structure.envelope import DEFAULT_ENVELOPE_WINDOW, EnvelopeFitter
 from kline_analysis.structure.scanner import ZigZagScanner
 from kline_analysis.structure.segment import SegmentBuilder
-
-import numpy as np
-
 
 # ---------------------------------------------------------------------------
 # 数据加载与转换
@@ -81,16 +81,22 @@ def _load_bars_from_json(json_path: Path) -> tuple[BarArray, list[BacktestBar], 
     bt_bars: list[BacktestBar] = []
     for b in ohlc:
         t = int(b[0])
-        o, h, l, c = float(b[1]), float(b[2]), float(b[3]), float(b[4])
+        o, h, lo, c = float(b[1]), float(b[2]), float(b[3]), float(b[4])
         v = float(b[5]) if len(b) > 5 else 0.0
-        ts = datetime.fromtimestamp(t, tz=timezone.utc)
+        ts = datetime.fromtimestamp(t, tz=UTC)
         v3_bars.append(
             Bar(
-                timestamp=ts, open=o, high=h, low=l, close=c, volume=v,
-                symbol=symbol, timeframe=timeframe,
+                timestamp=ts,
+                open=o,
+                high=h,
+                low=lo,
+                close=c,
+                volume=v,
+                symbol=symbol,
+                timeframe=timeframe,
             )
         )
-        bt_bars.append(BacktestBar(time=t, open=o, high=h, low=l, close=c, volume=v))
+        bt_bars.append(BacktestBar(time=t, open=o, high=h, low=lo, close=c, volume=v))
     return BarArray.from_bars(v3_bars), bt_bars, symbol, tf_str
 
 
@@ -143,14 +149,19 @@ def _build_deps(bars: BarArray, timeframe: str):
     vegas_data = vegas.compute(bars).metadata.get("result")
     if vegas_data is None:
         vegas_data = VegasChannelResult(
-            upper=np.full(n, np.nan), middle=np.full(n, np.nan),
-            lower=np.full(n, np.nan), state=[], width=np.full(n, np.nan),
+            upper=np.full(n, np.nan),
+            middle=np.full(n, np.nan),
+            lower=np.full(n, np.nan),
+            state=[],
+            width=np.full(n, np.nan),
             diff=np.full(n, np.nan),
         )
     indicators = IndicatorBundle(
         atr_14_raw=atr_result.metadata.get("atr_raw", atr_result.values),
         atr_14=atr_result.values,
-        ema_144=ema144_vals, ema_169=ema169_vals, vegas=vegas_data,
+        ema_144=ema144_vals,
+        ema_169=ema169_vals,
+        vegas=vegas_data,
     )
 
     scanner = ZigZagScanner(is_realtime=False)
@@ -158,12 +169,16 @@ def _build_deps(bars: BarArray, timeframe: str):
     envelope_fitter = EnvelopeFitter()
     registry = create_default_registry()
     dispatcher = ZigZagDispatcher(
-        scanner, registry, segment_builder, envelope_fitter,
+        scanner,
+        registry,
+        segment_builder,
+        envelope_fitter,
     )
     config = PatternConfig.historical()
     market_profile = MarketProfile.for_market(Market.CRYPTO)
     signal_generator = SignalGenerator(
-        confirmator=BreakoutConfirmator(), combiner=SignalCombiner(),
+        confirmator=BreakoutConfirmator(),
+        combiner=SignalCombiner(),
     )
     return dispatcher, indicators, config, market_profile, scanner, signal_generator
 
@@ -173,8 +188,9 @@ def _build_deps(bars: BarArray, timeframe: str):
 # ---------------------------------------------------------------------------
 
 
-def _full_scan_signals(bars, dispatcher, indicators, config, market_profile,
-                       scanner, signal_generator, orders):
+def _full_scan_signals(
+    bars, dispatcher, indicators, config, market_profile, scanner, signal_generator, orders
+):
     """全量识别：dispatcher.dispatch（使用全段反转点，有未来信息泄露）。"""
     n = len(bars)
     max_index = n - 1
@@ -185,8 +201,13 @@ def _full_scan_signals(bars, dispatcher, indicators, config, market_profile,
         points, window_size=DEFAULT_ENVELOPE_WINDOW, min_points=3
     )
     ctx = RecognitionContext(
-        bars=bars, reversal_points=points, segments=segments, envelopes=envelopes,
-        indicators=indicators, config=config, market_profile=market_profile,
+        bars=bars,
+        reversal_points=points,
+        segments=segments,
+        envelopes=envelopes,
+        indicators=indicators,
+        config=config,
+        market_profile=market_profile,
         max_index=max_index,
     )
     patterns = dispatcher.dispatch(ctx, orders=orders)
@@ -195,12 +216,16 @@ def _full_scan_signals(bars, dispatcher, indicators, config, market_profile,
     return [s for s in signals if _is_pattern_source(s)]
 
 
-def _replay_signals(bars, dispatcher, indicators, config, market_profile,
-                    scanner, signal_generator, orders):
+def _replay_signals(
+    bars, dispatcher, indicators, config, market_profile, scanner, signal_generator, orders
+):
     """回放识别：ReplayEngine.run（仅用已确认反转点，无未来信息泄露）。"""
     engine = ReplayEngine(
-        scanner=scanner, dispatcher=dispatcher, indicators=indicators,
-        config=config, market_profile=market_profile,
+        scanner=scanner,
+        dispatcher=dispatcher,
+        indicators=indicators,
+        config=config,
+        market_profile=market_profile,
     )
     replay_patterns = engine.run(bars, orders=orders)
     patterns = [rp.pattern for rp in replay_patterns]
@@ -266,11 +291,7 @@ def _backtest_realistic_entry(signals, bt_bars, hold_bars):
             continue
         entry = bt_bars[idx].close  # 突破 K 线收盘价
         exit_price = bt_bars[exit_idx].close
-        pnl = (
-            (exit_price - entry) / entry
-            if d == "long"
-            else (entry - exit_price) / entry
-        )
+        pnl = (exit_price - entry) / entry if d == "long" else (entry - exit_price) / entry
         pnls.append(pnl)
         if pnl > 0:
             wins += 1
@@ -287,9 +308,15 @@ def _backtest_realistic_entry(signals, bt_bars, hold_bars):
     avg_win = sum(win_pnls) / len(win_pnls) if win_pnls else 0.0
     avg_loss = sum(loss_pnls) / len(loss_pnls) if loss_pnls else 0.0
     from kline_analysis.signals.backtest import BacktestStats
+
     stats = BacktestStats(
-        total=total, wins=wins, losses=losses, win_rate=win_rate,
-        avg_pnl_pct=avg_pnl, avg_win_pct=avg_win, avg_loss_pct=avg_loss,
+        total=total,
+        wins=wins,
+        losses=losses,
+        win_rate=win_rate,
+        avg_pnl_pct=avg_pnl,
+        avg_win_pct=avg_win,
+        avg_loss_pct=avg_loss,
         profit_loss_ratio=(avg_win / abs(avg_loss) if avg_loss != 0 else float("inf")),
         expectancy=win_rate * avg_win - (1 - win_rate) * abs(avg_loss),
     )
@@ -304,20 +331,34 @@ def run_comparison(json_path: Path, hold_bars: int, orders) -> dict:
 
     # 全量识别（Task 2 已修正信号时机；识别器对 end_index 处形态不使用未来反转点）
     full_sigs = _full_scan_signals(
-        bars, dispatcher, indicators, config, market_profile,
-        scanner, signal_generator, orders,
+        bars,
+        dispatcher,
+        indicators,
+        config,
+        market_profile,
+        scanner,
+        signal_generator,
+        orders,
     )
     # 回放识别（无泄露不变式：first_seen >= end_index + order，Task 4 已验证）
     replay_sigs = _replay_signals(
-        bars, dispatcher, indicators, config, market_profile,
-        scanner, signal_generator, orders,
+        bars,
+        dispatcher,
+        indicators,
+        config,
+        market_profile,
+        scanner,
+        signal_generator,
+        orders,
     )
 
     # 双入场价口径
     # P1-8: _backtest_signals 返回 (stats, 总数, 回测数, 跳过数)
     full_neck, full_n, full_bt, full_skip = _backtest_signals(full_sigs, bt_bars, hold_bars)
     full_real, _ = _backtest_realistic_entry(full_sigs, bt_bars, hold_bars)
-    replay_neck, replay_n, replay_bt, replay_skip = _backtest_signals(replay_sigs, bt_bars, hold_bars)
+    replay_neck, replay_n, replay_bt, replay_skip = _backtest_signals(
+        replay_sigs, bt_bars, hold_bars
+    )
     replay_real, _ = _backtest_realistic_entry(replay_sigs, bt_bars, hold_bars)
 
     return {
@@ -347,16 +388,22 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="回放 vs 全量识别 回测对比")
     parser.add_argument("--data-dir", default="ui/data", help="JSON 数据目录")
     parser.add_argument(
-        "--files", nargs="*", default=None,
+        "--files",
+        nargs="*",
+        default=None,
         help="指定文件名（如 BTC_USDT-1d_order5.json）；默认取代表性子集",
     )
     parser.add_argument("--hold-bars", type=int, default=10, help="固定持有期")
     parser.add_argument(
-        "--orders", type=int, nargs="+", default=[5, 9, 13],
+        "--orders",
+        type=int,
+        nargs="+",
+        default=[5, 9, 13],
         help="ZigZag order 层级",
     )
     parser.add_argument(
-        "--output", default="benchmark/replay_backtest_report.json",
+        "--output",
+        default="benchmark/replay_backtest_report.json",
         help="输出 JSON 路径",
     )
     args = parser.parse_args()
@@ -396,10 +443,18 @@ def main() -> int:
 
     # 汇总（验收基于真实入场价 = 突破 K 线收盘）
     if results:
-        avg_full_neck = sum(r["full_scan"]["neckline_entry_win_rate"] for r in results) / len(results)
-        avg_full_real = sum(r["full_scan"]["breakout_close_entry_win_rate"] for r in results) / len(results)
-        avg_replay_neck = sum(r["replay"]["neckline_entry_win_rate"] for r in results) / len(results)
-        avg_replay_real = sum(r["replay"]["breakout_close_entry_win_rate"] for r in results) / len(results)
+        avg_full_neck = sum(r["full_scan"]["neckline_entry_win_rate"] for r in results) / len(
+            results
+        )
+        avg_full_real = sum(r["full_scan"]["breakout_close_entry_win_rate"] for r in results) / len(
+            results
+        )
+        avg_replay_neck = sum(r["replay"]["neckline_entry_win_rate"] for r in results) / len(
+            results
+        )
+        avg_replay_real = sum(r["replay"]["breakout_close_entry_win_rate"] for r in results) / len(
+            results
+        )
         summary = {
             "files": len(results),
             "methodology_note": (
@@ -414,10 +469,8 @@ def main() -> int:
             "avg_replay_breakout_close_win_rate": round(avg_replay_real, 4),
             "per_file": results,
         }
-        Path(args.output).write_text(
-            json.dumps(summary, indent=2, ensure_ascii=False)
-        )
-        print(f"\n汇总（真实入场价=突破收盘）:")
+        Path(args.output).write_text(json.dumps(summary, indent=2, ensure_ascii=False))
+        print("\n汇总（真实入场价=突破收盘）:")
         print(f"  全量 win_rate={avg_full_real:.4f} | 回放 win_rate={avg_replay_real:.4f}")
         print(f"  （颈线口径: 全量={avg_full_neck:.4f} 回放={avg_replay_neck:.4f}，方法论高估）")
         print(f"报告: {args.output}")

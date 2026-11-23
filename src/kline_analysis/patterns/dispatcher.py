@@ -102,7 +102,8 @@ class ZigZagDispatcher:
                 points = self._scanner.scan(ctx.bars, order)
                 segments = self._segment_builder.build(points, ctx.bars)
                 envelopes = self._envelope_fitter.fit(
-                    points, min_points=3,
+                    points,
+                    min_points=3,
                 )
             if len(points) < 2:
                 continue
@@ -161,7 +162,8 @@ class ZigZagDispatcher:
 
         segments = self._segment_builder.build(points, bars)
         envelopes = self._envelope_fitter.fit(
-            points, min_points=3,
+            points,
+            min_points=3,
         )
         ctx = RecognitionContext(
             bars=bars,

@@ -11,7 +11,7 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Callable, Sequence
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -49,7 +49,11 @@ def _apply_filters(result: AnalysisResult, args: argparse.Namespace) -> Analysis
         patterns = [p for p in patterns if p.total_score >= args.min_score]
     # 信号与形态关联：过滤掉无对应形态的信号
     pattern_types = {p.type for p in patterns}
-    signals = [s for s in result.signals if s.pattern_type in pattern_types] if args.pattern_type else result.signals
+    signals = (
+        [s for s in result.signals if s.pattern_type in pattern_types]
+        if args.pattern_type
+        else result.signals
+    )
     return replace(result, patterns=patterns, signals=signals)
 
 
@@ -300,7 +304,7 @@ def _parse_datetime(s: str | None, default: datetime | None = None) -> datetime:
     for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"):
         try:
             dt = datetime.strptime(s, fmt)
-            return dt.replace(tzinfo=timezone.utc)
+            return dt.replace(tzinfo=UTC)
         except ValueError:
             continue
     raise ConfigError(f"Cannot parse datetime: {s} (expected YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS)")
@@ -371,7 +375,7 @@ def main(
     args = _parse_args(argv)
 
     # 解析时间范围（统一使用 UTC 时区感知 datetime，与 Bar.timestamp 对齐）
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     start = _parse_datetime(args.start, default=now.replace(hour=0, minute=0, second=0))
     end = _parse_datetime(args.end, default=now)
 
@@ -385,8 +389,7 @@ def main(
     # 数据源
     if marketdata is None:
         print(
-            "Error: no data source provided. "
-            "Use marketdata parameter or configure a data adapter.",
+            "Error: no data source provided. Use marketdata parameter or configure a data adapter.",
             file=sys.stderr,
         )
         return 1
@@ -396,9 +399,7 @@ def main(
     # 闭包内按 is_realtime 参数构建 AdaptiveConfig，保证 scanner/config 模式一致。
     factory: Callable[[DataSource, bool], AnalysisPipeline]
     if args.adaptive and pipeline_factory is None:
-        atr_ratio = _compute_atr_ratio(
-            marketdata, args.symbol, timeframe, start, end
-        )
+        atr_ratio = _compute_atr_ratio(marketdata, args.symbol, timeframe, start, end)
 
         def _adaptive_factory(md: DataSource, rt: bool) -> AnalysisPipeline:
             from ..patterns.adaptive import AdaptiveConfig
@@ -530,12 +531,11 @@ def _run_replay_mode(
                 # 同步批量写入信号（从 result.signals 过滤后写入）
                 # 使用 store_signals 批量方法保证事务原子性
                 filtered_signals = [
-                    sig for sig in result.signals
+                    sig
+                    for sig in result.signals
                     if not (args.pattern_type and sig.pattern_type != args.pattern_type)
                 ]
-                sig_count = store.store_signals(
-                    args.symbol, args.timeframe, filtered_signals
-                )
+                sig_count = store.store_signals(args.symbol, args.timeframe, filtered_signals)
             print(
                 f"Stored {n} patterns + {sig_count} signals to {args.store} "
                 f"(symbol={args.symbol}, timeframe={args.timeframe})"

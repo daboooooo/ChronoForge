@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import patch
 
 import numpy as np
@@ -47,8 +47,8 @@ class TestFetchBars:
             bars = adapter.fetch_bars(
                 "000001",
                 Timeframe.D1,
-                datetime(2026, 1, 1, tzinfo=timezone.utc),
-                datetime(2026, 1, 31, tzinfo=timezone.utc),
+                datetime(2026, 1, 1, tzinfo=UTC),
+                datetime(2026, 1, 31, tzinfo=UTC),
             )
         assert len(bars) == 2
         assert bars[0].open == 10.0
@@ -69,8 +69,8 @@ class TestFetchBars:
             bars = adapter.fetch_bars(
                 "000001",
                 Timeframe.D1,
-                datetime(2026, 1, 1, tzinfo=timezone.utc),
-                datetime(2026, 1, 31, tzinfo=timezone.utc),
+                datetime(2026, 1, 1, tzinfo=UTC),
+                datetime(2026, 1, 31, tzinfo=UTC),
             )
         assert len(bars) == 0
 
@@ -81,8 +81,8 @@ class TestFetchBars:
             bars = adapter.fetch_bars(
                 "000001",
                 Timeframe.D1,
-                datetime(2026, 1, 1, tzinfo=timezone.utc),
-                datetime(2026, 1, 31, tzinfo=timezone.utc),
+                datetime(2026, 1, 1, tzinfo=UTC),
+                datetime(2026, 1, 31, tzinfo=UTC),
             )
         assert len(bars) == 0
 
@@ -103,8 +103,8 @@ class TestFetchBars:
             bars = adapter.fetch_bars(
                 "000001",
                 Timeframe.D1,
-                datetime(2026, 1, 1, tzinfo=timezone.utc),
-                datetime(2026, 1, 31, tzinfo=timezone.utc),
+                datetime(2026, 1, 1, tzinfo=UTC),
+                datetime(2026, 1, 31, tzinfo=UTC),
             )
         assert len(bars) == 1
         assert bars[0].open == 10.2
@@ -126,8 +126,8 @@ class TestFetchBars:
             bars = adapter.fetch_bars(
                 "000001",
                 Timeframe.D1,
-                datetime(2026, 1, 1, tzinfo=timezone.utc),
-                datetime(2026, 1, 31, tzinfo=timezone.utc),
+                datetime(2026, 1, 1, tzinfo=UTC),
+                datetime(2026, 1, 31, tzinfo=UTC),
             )
         assert len(bars) == 1
         assert bars[0].open == 10.2
@@ -147,8 +147,8 @@ class TestCorporateActions:
         adapter = AkShareAdapter()
         actions = adapter.fetch_corporate_actions(
             "000001",
-            datetime(2026, 1, 1, tzinfo=timezone.utc),
-            datetime(2026, 1, 31, tzinfo=timezone.utc),
+            datetime(2026, 1, 1, tzinfo=UTC),
+            datetime(2026, 1, 31, tzinfo=UTC),
         )
         assert actions == []
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from kline_analysis.marketdata.merger import merge_bars
 from kline_analysis.marketdata.models import Bar
@@ -10,8 +10,12 @@ from kline_analysis.marketdata.models import Bar
 
 def _bar(open_: float, high: float, low: float, close: float, volume: float = 100) -> Bar:
     return Bar(
-        timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc),
-        open=open_, high=high, low=low, close=close, volume=volume,
+        timestamp=datetime(2026, 1, 1, tzinfo=UTC),
+        open=open_,
+        high=high,
+        low=low,
+        close=close,
+        volume=volume,
     )
 
 

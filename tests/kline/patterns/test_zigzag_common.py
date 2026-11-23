@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -62,7 +62,7 @@ def _make_point(
 
 def _make_bars(volumes: list[float]) -> BarArray:
     """构造给定成交量序列的 BarArray（单根 K 线仅 volume 有差异）。"""
-    base_ts = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+    base_ts = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
     bars = [
         Bar(
             timestamp=base_ts,

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -27,7 +27,7 @@ def make_bar() -> Callable[..., Bar]:
         base_ts: datetime | None = None,
     ) -> Bar:
         if base_ts is None:
-            base_ts = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+            base_ts = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
         ts = base_ts + timedelta(hours=index)
         return Bar(
             timestamp=ts,

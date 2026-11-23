@@ -107,9 +107,7 @@ class MultiTimeframeAnalyzer:
         resonance_result = self._resonance.check(inputs, ctx)
 
         # 4. 用共振评分重新生成主周期（H4）Vegas 信号
-        h4_with_resonance = self._regenerate_with_resonance(
-            result_h4, resonance_result.score_boost
-        )
+        h4_with_resonance = self._regenerate_with_resonance(result_h4, resonance_result.score_boost)
 
         return MultiTFResult(
             h4_result=h4_with_resonance,

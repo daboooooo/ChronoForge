@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -91,27 +91,27 @@ class TestBarTimestamp:
     """bar_timestamp: 从 K 线数组安全取时间戳。"""
 
     def test_normal_index(self) -> None:
-        ts = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+        ts = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
         bars = BarArray.from_bars([_make_bar(timestamp=ts)])
         # datetime(2026,1,1,12,0,UTC).timestamp() = 1767268800.0
         assert bar_timestamp(bars, 0) == pytest.approx(ts.timestamp())
 
     def test_multiple_bars(self) -> None:
-        ts0 = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
-        ts1 = datetime(2026, 1, 1, 1, 0, tzinfo=timezone.utc)
+        ts0 = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
+        ts1 = datetime(2026, 1, 1, 1, 0, tzinfo=UTC)
         bars = BarArray.from_bars([_make_bar(timestamp=ts0), _make_bar(timestamp=ts1)])
         assert bar_timestamp(bars, 0) == pytest.approx(ts0.timestamp())
         assert bar_timestamp(bars, 1) == pytest.approx(ts1.timestamp())
 
     def test_negative_index_returns_zero(self) -> None:
         """负索引越界返回 0.0（不抛异常）。"""
-        ts = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+        ts = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
         bars = BarArray.from_bars([_make_bar(timestamp=ts)])
         assert bar_timestamp(bars, -1) == 0.0
 
     def test_index_beyond_length_returns_zero(self) -> None:
         """超长索引越界返回 0.0。"""
-        ts = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+        ts = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
         bars = BarArray.from_bars([_make_bar(timestamp=ts)])
         assert bar_timestamp(bars, 100) == 0.0
 
@@ -121,13 +121,13 @@ class TestBarTimestamp:
 
     def test_boundary_last_index(self) -> None:
         """边界：刚好最后一个 index 应返回有效时间戳。"""
-        ts0 = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
-        ts1 = datetime(2026, 1, 1, 1, 0, tzinfo=timezone.utc)
+        ts0 = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
+        ts1 = datetime(2026, 1, 1, 1, 0, tzinfo=UTC)
         bars = BarArray.from_bars([_make_bar(timestamp=ts0), _make_bar(timestamp=ts1)])
         assert bar_timestamp(bars, 1) == pytest.approx(ts1.timestamp())
 
     def test_returns_float_type(self) -> None:
-        ts = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+        ts = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
         bars = BarArray.from_bars([_make_bar(timestamp=ts)])
         result = bar_timestamp(bars, 0)
         assert isinstance(result, float)

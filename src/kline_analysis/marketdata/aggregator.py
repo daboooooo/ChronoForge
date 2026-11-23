@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
 from ..exceptions import DataValidationError
@@ -84,7 +84,7 @@ def aggregate_bars(
 
     source = list(bars)
     # 时区转换：提供 profile 时按市场本地时区切分
-    tz = ZoneInfo(profile.timezone) if profile else timezone.utc
+    tz = ZoneInfo(profile.timezone) if profile else UTC
 
     # 日历分组（D1/W1/MN）
     if target_tf in _CALENDAR_TFS:

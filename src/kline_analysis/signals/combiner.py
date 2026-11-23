@@ -55,7 +55,7 @@ class SignalCombiner(SignalCombinerProtocol):
         product = 1.0
         for sig in signals:
             normalized = clamp01(sig.score / 100.0)
-            product *= (1.0 - normalized)
+            product *= 1.0 - normalized
         combined_normalized = 1.0 - product
         # 映射回 [0, 100] 并截断
         combined_score = min(100.0, combined_normalized * 100.0)
@@ -66,9 +66,7 @@ class SignalCombiner(SignalCombinerProtocol):
             source_signals=tuple(signals),
         )
 
-    def combine_by_direction(
-        self, signals: list[Signal]
-    ) -> list[CombinedSignal]:
+    def combine_by_direction(self, signals: list[Signal]) -> list[CombinedSignal]:
         """按方向分组后分别组合。
 
         Args:

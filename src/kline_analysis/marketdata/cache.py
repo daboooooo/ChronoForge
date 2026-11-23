@@ -13,7 +13,7 @@ import contextlib
 import json
 import sqlite3
 import threading
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
@@ -74,8 +74,8 @@ class DataCache:
                 "start/end must be tz-aware datetime, got naive datetime; "
                 "use datetime(..., tzinfo=timezone.utc) or CLI auto-converts"
             )
-        start_ts = start.astimezone(timezone.utc).timestamp()
-        end_ts = end.astimezone(timezone.utc).timestamp()
+        start_ts = start.astimezone(UTC).timestamp()
+        end_ts = end.astimezone(UTC).timestamp()
         return f"{symbol}:{timeframe.value}:{start_ts}:{end_ts}:{adjustment_type}"
 
     def get(self, key: str) -> BarArray | None:
@@ -92,7 +92,7 @@ class DataCache:
                 return None
             bars_json, expires_at = row
             if expires_at is not None:
-                now = datetime.now(tz=timezone.utc).timestamp()
+                now = datetime.now(tz=UTC).timestamp()
                 if now > expires_at:
                     self._conn.execute("DELETE FROM bars WHERE key = ?", (key,))
                     self._conn.commit()
@@ -159,10 +159,10 @@ class DataCache:
             for b in bars
         ]
         bars_json = json.dumps(bars_data)
-        expires_at = datetime.now(tz=timezone.utc).timestamp() + ttl.total_seconds()
+        expires_at = datetime.now(tz=UTC).timestamp() + ttl.total_seconds()
         # DB metadata 从参数取（与 make_key 一致），而非从 bars[0] 推断
-        start_ts = start.astimezone(timezone.utc).timestamp()
-        end_ts = end.astimezone(timezone.utc).timestamp()
+        start_ts = start.astimezone(UTC).timestamp()
+        end_ts = end.astimezone(UTC).timestamp()
         with self._lock:
             if self._closed:
                 return
@@ -207,7 +207,7 @@ class DataCache:
         with self._lock:
             if self._closed:
                 return 0
-            now = datetime.now(tz=timezone.utc).timestamp()
+            now = datetime.now(tz=UTC).timestamp()
             cursor = self._conn.execute(
                 "DELETE FROM bars WHERE expires_at IS NOT NULL AND expires_at < ?",
                 (now,),

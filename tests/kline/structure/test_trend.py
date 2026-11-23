@@ -53,9 +53,7 @@ def _build(pts: list[ReversalPoint]) -> list:
 
 def _seq(lines: list) -> list[tuple[str, int, int]]:
     """提取 (direction, start_index, end_index) 序列。"""
-    return [
-        (l.direction, l.start_point.index, l.end_point.index) for l in lines
-    ]
+    return [(ln.direction, ln.start_point.index, ln.end_point.index) for ln in lines]
 
 
 # ──────────────────────────────────────────────────────────
@@ -130,9 +128,9 @@ class TestTrendChain:
         ]
         lines = _build(pts)
         assert _seq(lines) == [
-            ("up", 0, 3),    # LL@0 → 最后 HH@3（LH@4 终结）
+            ("up", 0, 3),  # LL@0 → 最后 HH@3（LH@4 终结）
             ("down", 3, 7),  # 起点继承 HH@3 → 最后 LL@7（HL@9 终结）
-            ("up", 7, 10),   # 起点继承 LL@7 → 最后 HH@10（LH@11 终结）
+            ("up", 7, 10),  # 起点继承 LL@7 → 最后 HH@10（LH@11 终结）
         ]
 
     def test_adjacent_lines_share_pivot(self):
@@ -224,7 +222,7 @@ class TestUpLeg:
         pts = [
             _pt(0, 100.0, PoleType.LL),
             _pt(2, 110.0, PoleType.HH),
-            _pt(4, 98.0, PoleType.LL),   # 深度回调跌破起点
+            _pt(4, 98.0, PoleType.LL),  # 深度回调跌破起点
             _pt(6, 118.0, PoleType.HH),  # V 型收回，终点后移
             _pt(8, 112.0, PoleType.LH),
         ]
@@ -232,7 +230,7 @@ class TestUpLeg:
         assert _seq(lines) == [("up", 0, 6)]
 
     def test_ll_in_upleg_then_lh_terminates(self):
-    # 上升趋势中 LL 后的反弹峰为 LH → 终结（终点定格在最后 HH）
+        # 上升趋势中 LL 后的反弹峰为 LH → 终结（终点定格在最后 HH）
         pts = [
             _pt(0, 100.0, PoleType.LL),
             _pt(2, 110.0, PoleType.HH),
@@ -284,7 +282,7 @@ class TestDownLeg:
             _pt(0, 130.0, PoleType.HH),
             _pt(2, 110.0, PoleType.LL),
             _pt(4, 128.0, PoleType.HH),  # 大反弹（更高高点）
-            _pt(6, 105.0, PoleType.LL),   # 继续新低，终点后移
+            _pt(6, 105.0, PoleType.LL),  # 继续新低，终点后移
             _pt(8, 110.0, PoleType.HL),
         ]
         lines = _build(pts)
@@ -382,7 +380,7 @@ class TestEmission:
             _pt(12, 105.0, PoleType.LH),
         ]
         lines = _build(pts)
-        starts = [l.start_point.index for l in lines]
+        starts = [ln.start_point.index for ln in lines]
         assert starts == sorted(starts)
 
 

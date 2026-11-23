@@ -92,9 +92,7 @@ class BarArray:
         # raw_bars 按时间范围筛选（raw 可能比 merged 长，包含被合并的子 K 线）
         start_ts = merged_slice[0].timestamp
         end_ts = merged_slice[-1].timestamp
-        raw_slice = tuple(
-            b for b in self.raw_bars if start_ts <= b.timestamp <= end_ts
-        )
+        raw_slice = tuple(b for b in self.raw_bars if start_ts <= b.timestamp <= end_ts)
         return BarArray(
             raw_bars=raw_slice,
             merged_bars=merged_slice,

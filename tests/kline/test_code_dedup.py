@@ -47,9 +47,7 @@ class TestBarTimestampDeduplication:
                 "应创建 kline_analysis/patterns/_common.py 模块，"
                 "集中存放 bar_timestamp、deduplicate_patterns 等公共辅助函数"
             )
-        assert hasattr(mod, "bar_timestamp"), (
-            "_common.py 应导出 bar_timestamp 函数"
-        )
+        assert hasattr(mod, "bar_timestamp"), "_common.py 应导出 bar_timestamp 函数"
         assert callable(mod.bar_timestamp), "bar_timestamp 应为可调用函数"
 
     @pytest.mark.parametrize("file_rel", FILES_WITH_BAR_TIMESTAMP)
@@ -73,12 +71,8 @@ class TestBarTimestampDeduplication:
         sig = inspect.signature(mod.bar_timestamp)
         params = list(sig.parameters.keys())
         # 应至少包含 bars 和 index
-        assert "bars" in params, (
-            f"bar_timestamp 签名应包含 bars 参数，实际: {params}"
-        )
-        assert "index" in params, (
-            f"bar_timestamp 签名应包含 index 参数，实际: {params}"
-        )
+        assert "bars" in params, f"bar_timestamp 签名应包含 bars 参数，实际: {params}"
+        assert "index" in params, f"bar_timestamp 签名应包含 index 参数，实际: {params}"
 
 
 # ---------------------------------------------------------------------------
@@ -99,9 +93,7 @@ class TestDeduplicateDeduplication:
             mod = importlib.import_module("kline_analysis.patterns._common")
         except ImportError:
             pytest.fail("应创建 kline_analysis/patterns/_common.py 模块")
-        assert hasattr(mod, "deduplicate_patterns"), (
-            "_common.py 应导出 deduplicate_patterns 函数"
-        )
+        assert hasattr(mod, "deduplicate_patterns"), "_common.py 应导出 deduplicate_patterns 函数"
 
     @pytest.mark.parametrize("file_rel", FILES_WITH_DEDUPLICATE)
     def test_no_local_deduplicate_definition(self, file_rel):
@@ -138,15 +130,12 @@ class TestAvgVolumeWindowDeduplication:
             mod = importlib.import_module("kline_analysis.constants")
         except ImportError:
             pytest.fail(
-                "应创建 kline_analysis/constants.py 模块，"
-                "集中定义 AVG_VOLUME_WINDOW 等跨模块常量"
+                "应创建 kline_analysis/constants.py 模块，集中定义 AVG_VOLUME_WINDOW 等跨模块常量"
             )
         assert hasattr(mod, "AVG_VOLUME_WINDOW"), (
             "kline_analysis.constants 应导出 AVG_VOLUME_WINDOW 常量"
         )
-        assert isinstance(mod.AVG_VOLUME_WINDOW, int), (
-            "AVG_VOLUME_WINDOW 应为 int 类型"
-        )
+        assert isinstance(mod.AVG_VOLUME_WINDOW, int), "AVG_VOLUME_WINDOW 应为 int 类型"
         assert mod.AVG_VOLUME_WINDOW > 0, "AVG_VOLUME_WINDOW 应为正整数"
 
     @pytest.mark.parametrize("file_rel", FILES_WITH_AVG_VOLUME_WINDOW)
@@ -196,9 +185,7 @@ class TestDefaultTouchToleranceDeduplication:
         """L15: 各文件不应再本地定义 DEFAULT_TOUCH_TOLERANCE。"""
         file_path = SRC_ROOT / file_rel
         src = file_path.read_text(encoding="utf-8")
-        matches = re.findall(
-            r"^\s*DEFAULT_TOUCH_TOLERANCE\s*=", src, re.MULTILINE
-        )
+        matches = re.findall(r"^\s*DEFAULT_TOUCH_TOLERANCE\s*=", src, re.MULTILINE)
         assert len(matches) == 0, (
             f"{file_rel} 仍本地定义 DEFAULT_TOUCH_TOLERANCE（{len(matches)} 处），"
             f"应改为从 structure.envelope 导入"
@@ -237,8 +224,7 @@ class TestClamp01Deduplication:
         src = file_path.read_text(encoding="utf-8")
         matches = re.findall(r"^\s*def\s+clamp01\s*\(", src, re.MULTILINE)
         assert len(matches) == 0, (
-            "patterns/zigzag/_common.py 仍本地定义 clamp01，"
-            "应改为 from ...utils import clamp01"
+            "patterns/zigzag/_common.py 仍本地定义 clamp01，应改为 from ...utils import clamp01"
         )
 
     def test_vegas_no_local_clamp01_definition(self):
@@ -247,8 +233,7 @@ class TestClamp01Deduplication:
         src = file_path.read_text(encoding="utf-8")
         matches = re.findall(r"^\s*def\s+_clamp01\s*\(", src, re.MULTILINE)
         assert len(matches) == 0, (
-            "signals/vegas.py 仍本地定义 _clamp01，"
-            "应改为 from ..utils import clamp01"
+            "signals/vegas.py 仍本地定义 _clamp01，应改为 from ..utils import clamp01"
         )
 
     def test_combiner_no_inline_clamp(self):
@@ -257,8 +242,7 @@ class TestClamp01Deduplication:
         src = file_path.read_text(encoding="utf-8")
         matches = re.findall(r"max\(0\.0,\s*min\(1\.0,", src)
         assert len(matches) == 0, (
-            "signals/combiner.py 仍内联 max(0.0, min(1.0, ...))，"
-            "应改为使用 clamp01"
+            "signals/combiner.py 仍内联 max(0.0, min(1.0, ...))，应改为使用 clamp01"
         )
 
     def test_candle_no_inline_clamp(self):
@@ -267,8 +251,7 @@ class TestClamp01Deduplication:
         src = file_path.read_text(encoding="utf-8")
         matches = re.findall(r"max\(0\.0,\s*min\(1\.0,", src)
         assert len(matches) == 0, (
-            "patterns/candle.py 仍内联 max(0.0, min(1.0, ...))，"
-            "应改为使用 clamp01"
+            "patterns/candle.py 仍内联 max(0.0, min(1.0, ...))，应改为使用 clamp01"
         )
 
 
@@ -360,9 +343,7 @@ class TestReversalPointUtilsDeduplication:
         """P0-6: 各识别器不应内联 TENTATIVE 过滤，应使用 filter_confirmed_points。"""
         file_path = SRC_ROOT / file_rel
         src = file_path.read_text(encoding="utf-8")
-        matches = re.findall(
-            r"\[p for p in \w+ if p\.status != PointStatus\.TENTATIVE\]", src
-        )
+        matches = re.findall(r"\[p for p in \w+ if p\.status != PointStatus\.TENTATIVE\]", src)
         assert len(matches) == 0, (
             f"{file_rel} 仍内联 TENTATIVE 过滤，应改为使用 filter_confirmed_points"
         )
@@ -380,12 +361,9 @@ class TestReversalPointUtilsDeduplication:
         file_path = SRC_ROOT / file_rel
         src = file_path.read_text(encoding="utf-8")
         # 匹配 envelope 过滤的内联实现
-        matches = re.findall(
-            r"start_point\.status != PointStatus\.TENTATIVE", src
-        )
+        matches = re.findall(r"start_point\.status != PointStatus\.TENTATIVE", src)
         assert len(matches) == 0, (
-            f"{file_rel} 仍内联 envelope TENTATIVE 过滤，"
-            f"应改为使用 filter_confirmed_envelopes"
+            f"{file_rel} 仍内联 envelope TENTATIVE 过滤，应改为使用 filter_confirmed_envelopes"
         )
 
 
@@ -445,10 +423,10 @@ class TestAvgVolumeDeduplication:
         file_path = SRC_ROOT / file_rel
         src = file_path.read_text(encoding="utf-8")
         # 匹配 for 循环累加 volume 的内联模式
-        matches = re.findall(r"for i in range\([^)]+\):\s*\n\s*total \+= float\(bars\[i\]\.volume\)", src)
-        assert len(matches) == 0, (
-            f"{file_rel} 仍内联 for 循环计算均量，应改为使用 avg_volume"
+        matches = re.findall(
+            r"for i in range\([^)]+\):\s*\n\s*total \+= float\(bars\[i\]\.volume\)", src
         )
+        assert len(matches) == 0, f"{file_rel} 仍内联 for 循环计算均量，应改为使用 avg_volume"
 
 
 # ---------------------------------------------------------------------------

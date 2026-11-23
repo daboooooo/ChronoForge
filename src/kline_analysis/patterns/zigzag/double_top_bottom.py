@@ -106,8 +106,13 @@ class DoubleTopBottomRecognizer(PatternRecognizer):
                 if not points_level_aligned(h1, h2, head_threshold):
                     continue
                 pat = self._try_build(
-                    ctx, h1, h2, all_shoulders, points,
-                    points_idx, shoulders_idx,
+                    ctx,
+                    h1,
+                    h2,
+                    all_shoulders,
+                    points,
+                    points_idx,
+                    shoulders_idx,
                 )
                 if pat is not None:
                     seen_pairs.add(pair_key)
@@ -135,10 +140,10 @@ class DoubleTopBottomRecognizer(PatternRecognizer):
         hi = bisect_left(points_idx, right.index)
         mid_points_all = points[lo:hi]
         same_type_mid = [
-            p for p in mid_points_all
-            if p.pole_type in (
-                (PoleType.HH, PoleType.LH) if is_peak else (PoleType.HL, PoleType.LL)
-            )
+            p
+            for p in mid_points_all
+            if p.pole_type
+            in ((PoleType.HH, PoleType.LH) if is_peak else (PoleType.HL, PoleType.LL))
         ]
         # F5（对齐 v1 find_doubleheads:1239）：中间头判定改为"实体突破 h1"才算
         # 中间头（is_point_breaking_pattern），实体突破 → 拒绝该配对（v1 外侧破坏
@@ -175,9 +180,7 @@ class DoubleTopBottomRecognizer(PatternRecognizer):
         v1 以 head1 为参考点且范围覆盖中间）。中间区间 [left, right] 已由
         _try_build 的 F5 检查处理，仅扫描两端外侧小区间（bisect 定位）。
         """
-        left_idx, right_idx = (
-            (h1.index, h2.index) if h1.index < h2.index else (h2.index, h1.index)
-        )
+        left_idx, right_idx = (h1.index, h2.index) if h1.index < h2.index else (h2.index, h1.index)
         # 左外侧：[left-check_span, left)
         lo = bisect_left(shoulders_idx, left_idx - check_span)
         hi = bisect_left(shoulders_idx, left_idx)
@@ -224,9 +227,12 @@ class DoubleTopBottomRecognizer(PatternRecognizer):
         vol2 = segment_volume_sum(bars, h2.index, h2.index + 1)
 
         sub_scores = self._score(
-            h1=h1, h2=h2, neckline=neckline,
+            h1=h1,
+            h2=h2,
+            neckline=neckline,
             mid_points=same_type_mid,
-            vol1=vol1, vol2=vol2,
+            vol1=vol1,
+            vol2=vol2,
             max_time_span=cfg.dt_max_time_span,
         )
         total = weighted_score(sub_scores, DOUBLE_WEIGHTS)

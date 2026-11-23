@@ -52,7 +52,11 @@ class ATR(Indicator):
         if n == 0:
             result = IndicatorResult(
                 values=np.array([]),
-                metadata={"period": self.period, "multiplier": self.multiplier, "atr_raw": np.array([])},
+                metadata={
+                    "period": self.period,
+                    "multiplier": self.multiplier,
+                    "atr_raw": np.array([]),
+                },
             )
             self._cache(bars, bars_len, result)
             return result
@@ -79,9 +83,7 @@ class ATR(Indicator):
         self._cache(bars, bars_len, result)
         return result
 
-    def _cache(
-        self, bars: BarArray, bars_len: int, result: IndicatorResult
-    ) -> None:
+    def _cache(self, bars: BarArray, bars_len: int, result: IndicatorResult) -> None:
         """更新缓存。"""
         self._cached_bars_ref = weakref.ref(bars)
         self._cached_bars_len = bars_len

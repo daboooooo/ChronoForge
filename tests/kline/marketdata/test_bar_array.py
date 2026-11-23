@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC
+
 import numpy as np
 import pytest
 
@@ -10,9 +12,9 @@ from kline_analysis.marketdata.models import Bar, Timeframe
 
 
 def _make_bars(n: int = 5) -> list[Bar]:
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
-    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, tzinfo=UTC)
     return [
         Bar(
             timestamp=base + timedelta(hours=i),
@@ -90,11 +92,11 @@ class TestToStructArrays:
         np.testing.assert_allclose(volumes, [1000, 1001, 1002])
 
     def test_amounts_with_none(self):
-        from datetime import datetime, timezone
+        from datetime import datetime
 
         bars = [
             Bar(
-                timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc),
+                timestamp=datetime(2026, 1, 1, tzinfo=UTC),
                 open=100,
                 high=105,
                 low=95,
@@ -169,14 +171,19 @@ class TestSlice:
 
 class TestAppend:
     def test_append_returns_new(self):
-        from datetime import datetime, timezone
+        from datetime import datetime
 
         arr = BarArray.from_bars(_make_bars(3))
         # 构造时间戳递增的 bar（比最后一根晚 1 小时）
         new_bar = Bar(
-            timestamp=datetime(2026, 1, 1, 3, 0, tzinfo=timezone.utc),
-            open=103, high=108, low=98, close=105, volume=1003,
-            symbol="TEST", timeframe=Timeframe.H1,
+            timestamp=datetime(2026, 1, 1, 3, 0, tzinfo=UTC),
+            open=103,
+            high=108,
+            low=98,
+            close=105,
+            volume=1003,
+            symbol="TEST",
+            timeframe=Timeframe.H1,
         )
         new_arr = arr.append(new_bar)
         assert len(arr) == 3  # 原实例不变
@@ -184,14 +191,19 @@ class TestAppend:
 
     def test_append_to_single_bar(self):
         """单根 K 线数组追加新 bar 的行为。"""
-        from datetime import datetime, timezone
+        from datetime import datetime
 
         arr = BarArray.from_bars(_make_bars(1))
         # 构造时间戳递增的 bar（比第一根晚 1 小时）
         new_bar = Bar(
-            timestamp=datetime(2026, 1, 1, 1, 0, tzinfo=timezone.utc),
-            open=110, high=115, low=105, close=112, volume=2000,
-            symbol="TEST", timeframe=Timeframe.H1,
+            timestamp=datetime(2026, 1, 1, 1, 0, tzinfo=UTC),
+            open=110,
+            high=115,
+            low=105,
+            close=112,
+            volume=2000,
+            symbol="TEST",
+            timeframe=Timeframe.H1,
         )
         new_arr = arr.append(new_bar)
         assert len(arr) == 1  # 原实例不变
@@ -201,13 +213,18 @@ class TestAppend:
 
     def test_append_to_empty(self):
         """空数组追加新 bar 的行为。"""
-        from datetime import datetime, timezone
+        from datetime import datetime
 
         arr = BarArray.from_bars([])
         new_bar = Bar(
-            timestamp=datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc),
-            open=100, high=105, low=95, close=102, volume=1000,
-            symbol="TEST", timeframe=Timeframe.H1,
+            timestamp=datetime(2026, 1, 1, 0, 0, tzinfo=UTC),
+            open=100,
+            high=105,
+            low=95,
+            close=102,
+            volume=1000,
+            symbol="TEST",
+            timeframe=Timeframe.H1,
         )
         new_arr = arr.append(new_bar)
         assert len(arr) == 0  # 原实例不变

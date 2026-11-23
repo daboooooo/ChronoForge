@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import gc
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -13,13 +13,17 @@ from kline_analysis.marketdata.models import Bar, Market, Timeframe
 
 
 def _make_bars() -> BarArray:
-    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, tzinfo=UTC)
     return BarArray.from_bars(
         [
             Bar(timestamp=base, open=100, high=105, low=95, close=102, volume=10),
             Bar(
-                timestamp=datetime(2026, 1, 2, tzinfo=timezone.utc),
-                open=102, high=107, low=97, close=104, volume=12,
+                timestamp=datetime(2026, 1, 2, tzinfo=UTC),
+                open=102,
+                high=107,
+                low=97,
+                close=104,
+                volume=12,
             ),
         ]
     )
@@ -30,8 +34,8 @@ class TestMakeKey:
         key = DataCache.make_key(
             "BTC",
             Timeframe.H1,
-            datetime(2026, 1, 1, tzinfo=timezone.utc),
-            datetime(2026, 1, 2, tzinfo=timezone.utc),
+            datetime(2026, 1, 1, tzinfo=UTC),
+            datetime(2026, 1, 2, tzinfo=UTC),
         )
         assert "BTC" in key
         assert "1h" in key
@@ -41,8 +45,8 @@ class TestMakeKey:
         key = DataCache.make_key(
             "BTC",
             Timeframe.D1,
-            datetime(2026, 1, 1, tzinfo=timezone.utc),
-            datetime(2026, 1, 2, tzinfo=timezone.utc),
+            datetime(2026, 1, 1, tzinfo=UTC),
+            datetime(2026, 1, 2, tzinfo=UTC),
             adjustment_type="forward",
         )
         assert "forward" in key
@@ -54,10 +58,13 @@ class TestGetSet:
         bars = _make_bars()
         key = "test_key"
         cache.set(
-            key, bars, ttl=timedelta(hours=1),
-            symbol="TEST", timeframe=Timeframe.H1,
-            start=datetime(2026, 1, 1, tzinfo=timezone.utc),
-            end=datetime(2026, 1, 2, tzinfo=timezone.utc),
+            key,
+            bars,
+            ttl=timedelta(hours=1),
+            symbol="TEST",
+            timeframe=Timeframe.H1,
+            start=datetime(2026, 1, 1, tzinfo=UTC),
+            end=datetime(2026, 1, 2, tzinfo=UTC),
         )
         result = cache.get(key)
         assert result is not None
@@ -74,10 +81,13 @@ class TestGetSet:
         bars = _make_bars()
         key = "ttl_key"
         cache.set(
-            key, bars, ttl=timedelta(seconds=-1),
-            symbol="TEST", timeframe=Timeframe.H1,
-            start=datetime(2026, 1, 1, tzinfo=timezone.utc),
-            end=datetime(2026, 1, 2, tzinfo=timezone.utc),
+            key,
+            bars,
+            ttl=timedelta(seconds=-1),
+            symbol="TEST",
+            timeframe=Timeframe.H1,
+            start=datetime(2026, 1, 1, tzinfo=UTC),
+            end=datetime(2026, 1, 2, tzinfo=UTC),
         )
         assert cache.get(key) is None
 
@@ -85,15 +95,17 @@ class TestGetSet:
 class TestAdjustmentType:
     def test_different_adjustment_different_key(self):
         k1 = DataCache.make_key(
-            "BTC", Timeframe.H1,
-            datetime(2026, 1, 1, tzinfo=timezone.utc),
-            datetime(2026, 1, 2, tzinfo=timezone.utc),
+            "BTC",
+            Timeframe.H1,
+            datetime(2026, 1, 1, tzinfo=UTC),
+            datetime(2026, 1, 2, tzinfo=UTC),
             adjustment_type="none",
         )
         k2 = DataCache.make_key(
-            "BTC", Timeframe.H1,
-            datetime(2026, 1, 1, tzinfo=timezone.utc),
-            datetime(2026, 1, 2, tzinfo=timezone.utc),
+            "BTC",
+            Timeframe.H1,
+            datetime(2026, 1, 1, tzinfo=UTC),
+            datetime(2026, 1, 2, tzinfo=UTC),
             adjustment_type="forward",
         )
         assert k1 != k2
@@ -108,10 +120,13 @@ class TestContextManager:
             assert cache._closed is False
             bars = _make_bars()
             cache.set(
-                "key", bars, ttl=timedelta(hours=1),
-                symbol="TEST", timeframe=Timeframe.H1,
-                start=datetime(2026, 1, 1, tzinfo=timezone.utc),
-                end=datetime(2026, 1, 2, tzinfo=timezone.utc),
+                "key",
+                bars,
+                ttl=timedelta(hours=1),
+                symbol="TEST",
+                timeframe=Timeframe.H1,
+                start=datetime(2026, 1, 1, tzinfo=UTC),
+                end=datetime(2026, 1, 2, tzinfo=UTC),
             )
         # 退出 with 后应已关闭
         assert cache._closed is True
@@ -202,8 +217,8 @@ class TestCachedDataSource:
         cache = DataCache()
         cached = CachedDataSource(inner, cache, ttl=timedelta(hours=1))
 
-        start = datetime(2026, 1, 1, tzinfo=timezone.utc)
-        end = datetime(2026, 1, 2, tzinfo=timezone.utc)
+        start = datetime(2026, 1, 1, tzinfo=UTC)
+        end = datetime(2026, 1, 2, tzinfo=UTC)
 
         # 第一次：缓存未命中，调用 inner
         result1 = cached.fetch_bars("BTC", Timeframe.H1, start, end)
@@ -222,8 +237,8 @@ class TestCachedDataSource:
         cache = DataCache()
         cached = CachedDataSource(inner, cache, ttl=timedelta(hours=1))
 
-        start = datetime(2026, 1, 1, tzinfo=timezone.utc)
-        end = datetime(2026, 1, 2, tzinfo=timezone.utc)
+        start = datetime(2026, 1, 1, tzinfo=UTC)
+        end = datetime(2026, 1, 2, tzinfo=UTC)
 
         cached.fetch_bars("BTC", Timeframe.H1, start, end)
         cached.fetch_bars("ETH", Timeframe.H1, start, end)
@@ -247,8 +262,8 @@ class TestCachedDataSource:
         cache = DataCache()
         cached = CachedDataSource(inner, cache)
 
-        start = datetime(2026, 1, 1, tzinfo=timezone.utc)
-        end = datetime(2026, 1, 2, tzinfo=timezone.utc)
+        start = datetime(2026, 1, 1, tzinfo=UTC)
+        end = datetime(2026, 1, 2, tzinfo=UTC)
         result = cached.fetch_corporate_actions("BTC", start, end)
         assert result == []
         assert inner.fetch_corporate_actions_count == 1
@@ -272,8 +287,8 @@ class TestCachedDataSource:
         # TTL 为负数，立即过期
         cached = CachedDataSource(inner, cache, ttl=timedelta(seconds=-1))
 
-        start = datetime(2026, 1, 1, tzinfo=timezone.utc)
-        end = datetime(2026, 1, 2, tzinfo=timezone.utc)
+        start = datetime(2026, 1, 1, tzinfo=UTC)
+        end = datetime(2026, 1, 2, tzinfo=UTC)
 
         cached.fetch_bars("BTC", Timeframe.H1, start, end)
         cached.fetch_bars("BTC", Timeframe.H1, start, end)

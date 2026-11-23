@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 import warnings
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import cast
 
 from ...exceptions import DataFetchError
@@ -34,9 +34,7 @@ class CryptoAdapter:
         try:
             import ccxt  # type: ignore[import-not-found]
         except ImportError as e:
-            raise DataFetchError(
-                "ccxt is not installed. Install with: pip install ccxt"
-            ) from e
+            raise DataFetchError("ccxt is not installed. Install with: pip install ccxt") from e
         if not hasattr(ccxt, self._exchange_id):
             raise DataFetchError(f"unknown exchange: {self._exchange_id}")
         exchange_class = getattr(ccxt, self._exchange_id)
@@ -60,11 +58,9 @@ class CryptoAdapter:
             raise DataFetchError(f"failed to init exchange: {e}") from e
         # 拒绝 naive datetime（由 CLI 入口统一转换）
         if start.tzinfo is None or end.tzinfo is None:
-            raise DataFetchError(
-                "start/end must be tz-aware datetime, got naive datetime"
-            )
-        since = int(start.astimezone(timezone.utc).timestamp() * 1000)
-        end_ms = int(end.astimezone(timezone.utc).timestamp() * 1000)
+            raise DataFetchError("start/end must be tz-aware datetime, got naive datetime")
+        since = int(start.astimezone(UTC).timestamp() * 1000)
+        end_ms = int(end.astimezone(UTC).timestamp() * 1000)
         all_data: list[list] = []
         # max_iterations 覆盖 ~28 年 1 分钟数据（10000 × 1000 根）
         # 防止交易所返回不递增时间戳导致死循环
@@ -93,12 +89,10 @@ class CryptoAdapter:
             # 拦截在适配器层完成，避免构造含 NaN 的 Bar（Bar.__post_init__ 也会拦截，
             # 但早期过滤更高效，避免逐条构造-抛异常的开销）。
             valid_data = [
-                d for d in data
+                d
+                for d in data
                 if len(d) >= 6
-                and all(
-                    d[i] is not None and math.isfinite(float(d[i]))
-                    for i in range(6)
-                )
+                and all(d[i] is not None and math.isfinite(float(d[i])) for i in range(6))
             ]
             all_data.extend(valid_data)
             new_since = data[-1][0] + 1
@@ -134,7 +128,7 @@ class CryptoAdapter:
         raw = self._fetch_ohlcv(symbol, timeframe.value, start, end)
         bars = [
             Bar(
-                timestamp=datetime.fromtimestamp(ms / 1000, tz=timezone.utc),
+                timestamp=datetime.fromtimestamp(ms / 1000, tz=UTC),
                 open=float(o),
                 high=float(h),
                 low=float(low),

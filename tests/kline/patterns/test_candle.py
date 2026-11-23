@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -37,7 +37,7 @@ def _make_bars(
 ) -> list[Bar]:
     """从 (open, high, low, close, volume) 列表构造 K 线。"""
     if base_ts is None:
-        base_ts = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+        base_ts = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
     return [
         Bar(
             timestamp=base_ts + timedelta(hours=i),
@@ -295,11 +295,13 @@ def test_volume_confidence_normal_for_reliable_market(cn_profile: MarketProfile)
 def test_inclusion_processing() -> None:
     """去包含模式：被包含的 K 线应被剔除。"""
     rec = CandleRecognizer(is_contain_applied=True)
-    bars = _make_bars([
-        (100.0, 110.0, 90.0, 100.0, 1000.0),   # 大范围
-        (99.0, 101.0, 98.0, 100.0, 1000.0),    # 被包含
-        (100.0, 105.0, 95.0, 103.0, 1000.0),   # 不被包含
-    ])
+    bars = _make_bars(
+        [
+            (100.0, 110.0, 90.0, 100.0, 1000.0),  # 大范围
+            (99.0, 101.0, 98.0, 100.0, 1000.0),  # 被包含
+            (100.0, 105.0, 95.0, 103.0, 1000.0),  # 不被包含
+        ]
+    )
     result, last_idx = rec._get_recent_bars(BarArray.from_bars(bars))
     # 第二根被第一根包含，应被剔除
     assert len(result) == 2
@@ -326,11 +328,13 @@ class TestATRNanSkip:
         import numpy as np
 
         # 构造 3 根暴涨 K 线（正常情况下应识别为 big_rise）
-        bars = _make_bars([
-            (100.0, 102.0, 99.0, 101.0, 1000.0),
-            (101.0, 103.0, 100.0, 102.0, 1000.0),
-            (102.0, 110.0, 101.0, 109.0, 2000.0),  # 暴涨
-        ])
+        bars = _make_bars(
+            [
+                (100.0, 102.0, 99.0, 101.0, 1000.0),
+                (101.0, 103.0, 100.0, 102.0, 1000.0),
+                (102.0, 110.0, 101.0, 109.0, 2000.0),  # 暴涨
+            ]
+        )
         ba = BarArray.from_bars(bars)
         # 构造 ATR 全为 NaN 的指标包（模拟 warmup 期）
         n = len(bars)
@@ -349,11 +353,13 @@ class TestATRNanSkip:
         """ATR 为 0（非正）时不产出任何蜡烛形态。"""
         import numpy as np
 
-        bars = _make_bars([
-            (100.0, 102.0, 99.0, 101.0, 1000.0),
-            (101.0, 103.0, 100.0, 102.0, 1000.0),
-            (102.0, 110.0, 101.0, 109.0, 2000.0),
-        ])
+        bars = _make_bars(
+            [
+                (100.0, 102.0, 99.0, 101.0, 1000.0),
+                (101.0, 103.0, 100.0, 102.0, 1000.0),
+                (102.0, 110.0, 101.0, 109.0, 2000.0),
+            ]
+        )
         ba = BarArray.from_bars(bars)
         n = len(bars)
         bundle = IndicatorBundle(
@@ -371,11 +377,13 @@ class TestATRNanSkip:
         """ATR 为负数（异常）时不产出任何蜡烛形态。"""
         import numpy as np
 
-        bars = _make_bars([
-            (100.0, 102.0, 99.0, 101.0, 1000.0),
-            (101.0, 103.0, 100.0, 102.0, 1000.0),
-            (102.0, 110.0, 101.0, 109.0, 2000.0),
-        ])
+        bars = _make_bars(
+            [
+                (100.0, 102.0, 99.0, 101.0, 1000.0),
+                (101.0, 103.0, 100.0, 102.0, 1000.0),
+                (102.0, 110.0, 101.0, 109.0, 2000.0),
+            ]
+        )
         ba = BarArray.from_bars(bars)
         n = len(bars)
         bundle = IndicatorBundle(

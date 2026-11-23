@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -15,7 +15,7 @@ from kline_analysis.patterns.models import Pattern, PatternDirection
 @pytest.fixture
 def sample_bars() -> BarArray:
     """30 根合成 K 线（用于突破确认等测试）。"""
-    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, tzinfo=UTC)
     bars = [
         Bar(
             timestamp=base + timedelta(hours=i),

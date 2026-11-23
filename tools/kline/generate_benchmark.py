@@ -24,7 +24,7 @@ import argparse
 import hashlib
 import json
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
@@ -33,12 +33,12 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
-from kline_analysis.marketdata.bar_array import BarArray
-from kline_analysis.marketdata.models import Bar, Timeframe
-from kline_analysis.structure.scanner import ZigZagScanner
-from kline_analysis.structure.envelope import EnvelopeFitter
-from kline_analysis.structure.segment import SegmentBuilder
-from kline_analysis.structure.trend import TrendLineBuilder
+from kline_analysis.marketdata.bar_array import BarArray  # noqa: E402
+from kline_analysis.marketdata.models import Bar, Timeframe  # noqa: E402
+from kline_analysis.structure.envelope import EnvelopeFitter  # noqa: E402
+from kline_analysis.structure.scanner import ZigZagScanner  # noqa: E402
+from kline_analysis.structure.segment import SegmentBuilder  # noqa: E402
+from kline_analysis.structure.trend import TrendLineBuilder  # noqa: E402
 
 DATA_FILE = ROOT / "tests" / "fixtures" / "kline" / "BTC_USDT-1h.feather"
 OUTPUT_DIR = ROOT / "tests" / "fixtures" / "kline"
@@ -77,9 +77,7 @@ def _serialize_envelope(e) -> dict:
         "movable_distance": float(round(e.movable_distance, 8)),
         "pole_type": e.start_point.pole_type.value,
         "touch_indexes": [int(p.index) for p in e.touch_pivots],
-        "breakout_idx": (
-            int(e.breakout_pivot.index) if e.breakout_pivot is not None else None
-        ),
+        "breakout_idx": (int(e.breakout_pivot.index) if e.breakout_pivot is not None else None),
     }
 
 
@@ -177,17 +175,19 @@ def load_and_build_bars(filepath: Path, tail: int | None = None) -> BarArray:
     for _, row in df.iterrows():
         ts = row["date"].to_pydatetime()
         if ts.tzinfo is None:
-            ts = ts.replace(tzinfo=timezone.utc)
-        bars.append(Bar(
-            timestamp=ts,
-            open=float(row["open"]),
-            high=float(row["high"]),
-            low=float(row["low"]),
-            close=float(row["close"]),
-            volume=float(row["volume"]),
-            symbol="BTC/USDT",
-            timeframe=Timeframe.H1,
-        ))
+            ts = ts.replace(tzinfo=UTC)
+        bars.append(
+            Bar(
+                timestamp=ts,
+                open=float(row["open"]),
+                high=float(row["high"]),
+                low=float(row["low"]),
+                close=float(row["close"]),
+                volume=float(row["volume"]),
+                symbol="BTC/USDT",
+                timeframe=Timeframe.H1,
+            )
+        )
     return BarArray.from_bars(bars)
 
 
@@ -271,9 +271,7 @@ def generate_patterns(bars: BarArray, orders: list[int]) -> dict:
     from kline_analysis.patterns.registry import create_default_registry
 
     bundle = build_indicator_bundle(bars)
-    dispatcher = ZigZagDispatcher(
-        ZigZagScanner(is_realtime=False), create_default_registry()
-    )
+    dispatcher = ZigZagDispatcher(ZigZagScanner(is_realtime=False), create_default_registry())
     ctx = RecognitionContext(
         bars=bars,
         reversal_points=[],
@@ -295,16 +293,13 @@ def generate_patterns(bars: BarArray, orders: list[int]) -> dict:
         "orders": orders,
         "count": len(patterns),
         "type_distribution": {
-            t: sum(1 for p in patterns if p.type == t)
-            for t in sorted({p.type for p in patterns})
+            t: sum(1 for p in patterns if p.type == t) for t in sorted({p.type for p in patterns})
         },
         "patterns": [_serialize_pattern(p) for p in patterns],
     }
 
 
-def generate_envelopes(
-    bars: BarArray, orders: list[int], configs: dict
-) -> dict:
+def generate_envelopes(bars: BarArray, orders: list[int], configs: dict) -> dict:
     """生成所有 order × config 组合的包络线基准数据。"""
     scanner = ZigZagScanner(is_realtime=False)
     result = {}
@@ -318,10 +313,8 @@ def generate_envelopes(
             envelopes = fitter.fit(points, min_points=3)
 
             # 分别统计 peak / valley
-            peaks = [e for e in envelopes
-                     if e.start_point.pole_type in ("HH", "LH")]
-            valleys = [e for e in envelopes
-                       if e.start_point.pole_type in ("HL", "LL")]
+            peaks = [e for e in envelopes if e.start_point.pole_type in ("HH", "LH")]
+            valleys = [e for e in envelopes if e.start_point.pole_type in ("HL", "LL")]
 
             key = f"order_{order_key}__{config_name}"
             result[key] = {
@@ -339,12 +332,14 @@ def generate_envelopes(
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="生成 V3 基准测试向量 (golden data)")
-    parser.add_argument("--tail", type=int, default=5000,
-                        help="使用最后 N 根 K 线 (default: 5000)")
-    parser.add_argument("--output-dir", type=Path, default=OUTPUT_DIR,
-                        help="输出目录 (default: tests/fixtures/kline/)")
+    parser = argparse.ArgumentParser(description="生成 V3 基准测试向量 (golden data)")
+    parser.add_argument("--tail", type=int, default=5000, help="使用最后 N 根 K 线 (default: 5000)")
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=OUTPUT_DIR,
+        help="输出目录 (default: tests/fixtures/kline/)",
+    )
     args = parser.parse_args()
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -352,8 +347,7 @@ def main():
     # ── 加载数据 ──
     print(f"[load] {DATA_FILE.name}")
     bars = load_and_build_bars(DATA_FILE, tail=args.tail)
-    print(f"  {len(bars)} bars  "
-          f"({bars[0].timestamp} → {bars[-1].timestamp})")
+    print(f"  {len(bars)} bars  ({bars[0].timestamp} → {bars[-1].timestamp})")
 
     # ── 生成反转点 ──
     print("\n[reversals] scanning ZigZag points...")
@@ -365,8 +359,9 @@ def main():
     print(f"\n[envelopes] fitting {len(ENVELOPE_CONFIGS)} configs × {len(ORDERS)} orders...")
     envelopes = generate_envelopes(bars, ORDERS, ENVELOPE_CONFIGS)
     for key, info in envelopes.items():
-        print(f"  {key}: {info['peak_count']}P/{info['valley_count']}V "
-              f"(total={info['total_count']})")
+        print(
+            f"  {key}: {info['peak_count']}P/{info['valley_count']}V (total={info['total_count']})"
+        )
 
     # ── 生成价格段 ──
     print("\n[segments] building segments...")
@@ -391,16 +386,14 @@ def main():
     input_hash = _data_hash(bars)
     benchmark = {
         "version": "1.1.0",
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "source_file": DATA_FILE.name,
         "input_hash": input_hash,
         "bar_count": len(bars),
         "first_bar_ts": bars[0].timestamp.isoformat(),
         "last_bar_ts": bars[-1].timestamp.isoformat(),
         "config_orders": ORDERS,
-        "config_envelope": {
-            name: cfg for name, cfg in ENVELOPE_CONFIGS.items()
-        },
+        "config_envelope": {name: cfg for name, cfg in ENVELOPE_CONFIGS.items()},
         "reversal_points": reversals,
         "envelopes": envelopes,
         "segments": segments,

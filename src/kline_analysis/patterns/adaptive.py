@@ -17,6 +17,7 @@
     ... )
     >>> magnitude_pct, hold_days, volume_ratio = adaptive.to_breakout_params()
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass

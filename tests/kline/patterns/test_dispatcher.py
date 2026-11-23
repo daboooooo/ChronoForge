@@ -10,7 +10,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -41,7 +41,7 @@ def _head_shoulder_top_bars() -> list:
     """头肩顶 K 线（同 test_zigzag.py）。"""
     from kline_analysis.marketdata.models import Bar, Timeframe
 
-    base = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
     bars: list[Bar] = []
     for i in range(60):
         ts = base + timedelta(hours=i)
@@ -89,7 +89,7 @@ def _head_shoulder_tentative_bars() -> list:
     """
     from kline_analysis.marketdata.models import Bar, Timeframe
 
-    base = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
     bars: list[Bar] = []
     for i in range(60):
         ts = base + timedelta(hours=i)
@@ -132,7 +132,7 @@ def _double_top_bars() -> list:
     """
     from kline_analysis.marketdata.models import Bar, Timeframe
 
-    base = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
     bars: list[Bar] = []
     n = 85
     trajectory = [100.0] * n
@@ -175,17 +175,17 @@ def _double_top_bars() -> list:
         c = trajectory[i]
         o = trajectory[i - 1] if i > 0 else 100.0
         h = max(o, c) + 1.0
-        l = min(o, c) - 1.0
+        lo = min(o, c) - 1.0
         if i in (10, 30, 50, 70):
             h = c + 1.5
         if i in (20, 40, 60):
-            l = c - 1.5
+            lo = c - 1.5
         bars.append(
             Bar(
                 timestamp=ts,
                 open=o,
                 high=h,
-                low=l,
+                low=lo,
                 close=c,
                 volume=1000.0 + i,
                 symbol="TEST",
@@ -232,9 +232,7 @@ def test_dispatch_returns_list_of_patterns(
         assert isinstance(p, Pattern)
 
 
-def test_dispatch_uses_default_orders(
-    build_ctx, historical_dispatcher: ZigZagDispatcher
-) -> None:
+def test_dispatch_uses_default_orders(build_ctx, historical_dispatcher: ZigZagDispatcher) -> None:
     """默认使用 (5, 9, 13) 三层调度。"""
     assert DEFAULT_ORDERS == (5, 9, 13)
     ctx = build_ctx(bars=_head_shoulder_top_bars(), order=5)
@@ -256,9 +254,7 @@ def test_dispatch_custom_orders(build_ctx) -> None:
         assert p.order == 5
 
 
-def test_dispatch_dedup_keeps_max_order(
-    build_ctx, historical_dispatcher: ZigZagDispatcher
-) -> None:
+def test_dispatch_dedup_keeps_max_order(build_ctx, historical_dispatcher: ZigZagDispatcher) -> None:
     """去重：同 dedup key 仅保留 1 个（total_score 最高者，依据 architecture.md §4.4）。
 
     double_top/double_bottom 使用 (type, start_index, end_index) 3 维 key，
@@ -588,7 +584,9 @@ def test_default_registry_has_all_recognizers() -> None:
         "envelope_breakout",
         "envelope_divergence",
     }
-    assert recognizers == expected, f"missing: {expected - recognizers}, extra: {recognizers - expected}"
+    assert recognizers == expected, (
+        f"missing: {expected - recognizers}, extra: {recognizers - expected}"
+    )
 
 
 def test_default_registry_returns_new_instance_each_call() -> None:
@@ -683,7 +681,8 @@ class TestPrecomputedOrderOptimization:
         segments = SegmentBuilder().build(points, bars)
         # 关键：用与 dispatcher 相同的默认参数
         envelopes = EnvelopeFitter().fit(
-            points, min_points=3,
+            points,
+            min_points=3,
         )
         config = PatternConfig.historical()
 
@@ -715,10 +714,7 @@ class TestPrecomputedOrderOptimization:
 
         # 两者的 type + end_index + order + total_score 应一致
         def _signature(patterns):
-            return sorted(
-                (p.type, p.end_index, p.order, round(p.total_score, 6))
-                for p in patterns
-            )
+            return sorted((p.type, p.end_index, p.order, round(p.total_score, 6)) for p in patterns)
 
         assert _signature(patterns_optimized) == _signature(patterns_default), (
             "precomputed_order=5 should produce equivalent results to default path"
@@ -748,9 +744,7 @@ class TestPrecomputedOrderOptimization:
         assert 9 in scan_calls
         assert 13 in scan_calls
 
-    def test_precomputed_order_with_custom_orders(
-        self, build_ctx
-    ) -> None:
+    def test_precomputed_order_with_custom_orders(self, build_ctx) -> None:
         """precomputed_order 与自定义 orders 配合使用。"""
         ctx = build_ctx(bars=_head_shoulder_top_bars(), order=5)
         scanner = ZigZagScanner(is_realtime=False)

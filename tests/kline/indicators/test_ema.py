@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import numpy as np
 import pytest
@@ -13,7 +13,7 @@ from kline_analysis.marketdata.models import Bar, Timeframe
 
 
 def _make_bars(n: int = 200, base_price: float = 100.0) -> BarArray:
-    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, tzinfo=UTC)
     bars = []
     price = base_price
     for i in range(n):

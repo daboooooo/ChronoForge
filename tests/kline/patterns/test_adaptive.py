@@ -6,6 +6,7 @@
 - compute_atr_ratio：ATR 归一化值计算
 - 边界条件：负值、零、空序列、未知周期
 """
+
 from __future__ import annotations
 
 import pytest
@@ -26,14 +27,18 @@ class TestFromAtrRatio:
     def test_very_high_volatility_loosens_volume_ratio(self):
         """极高波动率（ATR/close > 0.05）应放宽 volume_ratio 至 1.2。"""
         config = AdaptiveConfig.from_atr_ratio(
-            atr_ratio=0.06, timeframe="1d", is_realtime=False,
+            atr_ratio=0.06,
+            timeframe="1d",
+            is_realtime=False,
         )
         assert config.volume_ratio == pytest.approx(VOLUME_RATIO_HIGH_VOL)
 
     def test_normal_volatility_keeps_volume_ratio(self):
         """中波动率应保持 volume_ratio = 1.5。"""
         config = AdaptiveConfig.from_atr_ratio(
-            atr_ratio=0.02, timeframe="1d", is_realtime=False,
+            atr_ratio=0.02,
+            timeframe="1d",
+            is_realtime=False,
         )
         assert config.volume_ratio == pytest.approx(VOLUME_RATIO_NORMAL)
 
@@ -113,7 +118,9 @@ class TestToBreakoutParams:
         config = AdaptiveConfig.from_atr_ratio(0.04, "1d", False)
         magnitude, hold_days, volume_ratio = config.to_breakout_params()
         confirmator = BreakoutConfirmator(
-            magnitude_pct=magnitude, hold_days=hold_days, volume_ratio=volume_ratio,
+            magnitude_pct=magnitude,
+            hold_days=hold_days,
+            volume_ratio=volume_ratio,
         )
         # 验证构造成功（无异常即通过）
         assert confirmator is not None

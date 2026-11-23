@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import FrozenInstanceError
-from datetime import datetime, time, timezone
+from datetime import UTC, datetime, time
 
 import pytest
 
@@ -52,7 +52,7 @@ class TestEnums:
 class TestBar:
     def test_frozen(self):
         bar = Bar(
-            timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            timestamp=datetime(2026, 1, 1, tzinfo=UTC),
             open=100,
             high=105,
             low=95,
@@ -64,7 +64,7 @@ class TestBar:
 
     def test_defaults(self):
         bar = Bar(
-            timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            timestamp=datetime(2026, 1, 1, tzinfo=UTC),
             open=100,
             high=105,
             low=95,
@@ -77,7 +77,7 @@ class TestBar:
 
     def test_with_all_fields(self):
         bar = Bar(
-            timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            timestamp=datetime(2026, 1, 1, tzinfo=UTC),
             open=100,
             high=105,
             low=95,
@@ -104,7 +104,7 @@ class TestBarValidation:
 
     def _base_kwargs(self):
         return dict(
-            timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            timestamp=datetime(2026, 1, 1, tzinfo=UTC),
             open=100.0,
             high=105.0,
             low=95.0,
@@ -135,9 +135,7 @@ class TestBarValidation:
 
     # ---- NaN/Inf 校验（P0-1 新增） ----
 
-    @pytest.mark.parametrize(
-        "field", ["open", "high", "low", "close", "volume"]
-    )
+    @pytest.mark.parametrize("field", ["open", "high", "low", "close", "volume"])
     def test_nan_price_rejected(self, field):
         """NaN 价格/成交量应被拒绝，避免污染指标链路。"""
         kw = self._base_kwargs()
@@ -145,9 +143,7 @@ class TestBarValidation:
         with pytest.raises(DataValidationError, match="NaN|Inf"):
             Bar(**kw)
 
-    @pytest.mark.parametrize(
-        "field", ["open", "high", "low", "close", "volume"]
-    )
+    @pytest.mark.parametrize("field", ["open", "high", "low", "close", "volume"])
     def test_inf_price_rejected(self, field):
         """Inf 价格/成交量应被拒绝。"""
         kw = self._base_kwargs()
@@ -155,9 +151,7 @@ class TestBarValidation:
         with pytest.raises(DataValidationError, match="NaN|Inf"):
             Bar(**kw)
 
-    @pytest.mark.parametrize(
-        "field", ["open", "high", "low", "close", "volume"]
-    )
+    @pytest.mark.parametrize("field", ["open", "high", "low", "close", "volume"])
     def test_neg_inf_rejected(self, field):
         """-Inf 价格/成交量应被拒绝。"""
         kw = self._base_kwargs()
@@ -211,16 +205,24 @@ class TestBarIsClosed:
     def test_default_is_closed_true(self):
         """不传 is_closed 时默认 True（向后兼容历史数据/缓存）。"""
         bar = Bar(
-            timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc),
-            open=100, high=105, low=95, close=102, volume=1000,
+            timestamp=datetime(2026, 1, 1, tzinfo=UTC),
+            open=100,
+            high=105,
+            low=95,
+            close=102,
+            volume=1000,
         )
         assert bar.is_closed is True
 
     def test_explicit_is_closed_true(self):
         """显式传 is_closed=True。"""
         bar = Bar(
-            timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc),
-            open=100, high=105, low=95, close=102, volume=1000,
+            timestamp=datetime(2026, 1, 1, tzinfo=UTC),
+            open=100,
+            high=105,
+            low=95,
+            close=102,
+            volume=1000,
             is_closed=True,
         )
         assert bar.is_closed is True
@@ -228,8 +230,12 @@ class TestBarIsClosed:
     def test_explicit_is_closed_false(self):
         """显式传 is_closed=False（实时未收盘 K 线）。"""
         bar = Bar(
-            timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc),
-            open=100, high=105, low=95, close=102, volume=1000,
+            timestamp=datetime(2026, 1, 1, tzinfo=UTC),
+            open=100,
+            high=105,
+            low=95,
+            close=102,
+            volume=1000,
             is_closed=False,
         )
         assert bar.is_closed is False
@@ -237,8 +243,12 @@ class TestBarIsClosed:
     def test_is_closed_frozen(self):
         """is_closed 字段不可变（frozen dataclass）。"""
         bar = Bar(
-            timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc),
-            open=100, high=105, low=95, close=102, volume=1000,
+            timestamp=datetime(2026, 1, 1, tzinfo=UTC),
+            open=100,
+            high=105,
+            low=95,
+            close=102,
+            volume=1000,
             is_closed=False,
         )
         with pytest.raises((AttributeError, FrozenInstanceError, TypeError)):

@@ -70,17 +70,11 @@ class EnvelopeFitter(EnvelopeFitterProtocol):
             ConfigError: 参数不合法时抛出（对齐 architecture.md 异常约定）。
         """
         if not 0 <= touch_tolerance < 1:
-            raise ConfigError(
-                f"Touch tolerance must be in [0, 1), got {touch_tolerance}"
-            )
+            raise ConfigError(f"Touch tolerance must be in [0, 1), got {touch_tolerance}")
         if max_touch_gap is not None and int(max_touch_gap) < 1:
-            raise ConfigError(
-                f"Max touch gap must be >= 1 or None, got {max_touch_gap}"
-            )
+            raise ConfigError(f"Max touch gap must be >= 1 or None, got {max_touch_gap}")
         self.touch_tolerance = touch_tolerance
-        self.max_touch_gap = (
-            int(max_touch_gap) if max_touch_gap is not None else None
-        )
+        self.max_touch_gap = int(max_touch_gap) if max_touch_gap is not None else None
 
     def fit(
         self,
@@ -125,12 +119,8 @@ class EnvelopeFitter(EnvelopeFitterProtocol):
         # valley → (-Low, -BodyBottom)，取负后与 peak 同构
         # （numpy 数组化供 _best_line_from 向量化扫描）
         xs = np.asarray([p.index for p in points], dtype=np.int64)
-        pol = np.asarray(
-            [p.pole if peak_group else -p.pole for p in points], dtype=np.float64
-        )
-        bod = np.asarray(
-            [p.body if peak_group else -p.body for p in points], dtype=np.float64
-        )
+        pol = np.asarray([p.pole if peak_group else -p.pole for p in points], dtype=np.float64)
+        bod = np.asarray([p.body if peak_group else -p.body for p in points], dtype=np.float64)
 
         envelopes: list[Envelope] = []
         s = 0
@@ -169,9 +159,7 @@ class EnvelopeFitter(EnvelopeFitterProtocol):
                 weight=touches,
                 movable_distance=movable,
                 touch_pivots=tuple(points[ti] for ti in touch_idx),
-                breakout_pivot=(
-                    points[breakout] if breakout is not None else None
-                ),
+                breakout_pivot=(points[breakout] if breakout is not None else None),
             )
             if touches >= min_touches:
                 envelopes.append(envelope)
@@ -213,9 +201,7 @@ class EnvelopeFitter(EnvelopeFitterProtocol):
         y0_body = float(bod[s])
         y0_pole = float(pol[s])
 
-        best: tuple[int, float, float, float, int | None, list[int]] | None = (
-            None
-        )
+        best: tuple[int, float, float, float, int | None, list[int]] | None = None
         best_touches = 0
         best_dist = 0.0
 
@@ -299,9 +285,7 @@ class EnvelopeFitter(EnvelopeFitterProtocol):
                                 end_rel = cut
 
                         if end_rel > 0:
-                            ext = (
-                                np.nonzero(touch_mask[:end_rel])[0] + (j + 1)
-                            ).tolist()
+                            ext = (np.nonzero(touch_mask[:end_rel])[0] + (j + 1)).tolist()
                             dist_sum += float(
                                 ((e_v[:end_rel] - pol_v[:end_rel]) / abs_v[:end_rel]).sum()
                             )

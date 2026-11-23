@@ -21,24 +21,21 @@ from __future__ import annotations
 
 import json
 import sys
-from datetime import timezone
 from pathlib import Path
 
-import pandas as pd
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT / "tools" / "kline"))
 
-from generate_benchmark import (
+from generate_benchmark import (  # noqa: E402
     generate_patterns,
     generate_segments,
     generate_trendlines,
     load_and_build_bars,
 )
 
-from kline_analysis.marketdata.bar_array import BarArray
-from kline_analysis.marketdata.models import Bar, Timeframe
+from kline_analysis.marketdata.bar_array import BarArray  # noqa: E402
 
 # ──────────────────────────────────────────────────────────
 # 路径
@@ -50,6 +47,7 @@ GOLDEN_FILE = ROOT / "tests" / "fixtures" / "kline" / "golden_v3_btc_1h.json"
 # ──────────────────────────────────────────────────────────
 # Fixtures
 # ──────────────────────────────────────────────────────────
+
 
 @pytest.fixture(scope="module")
 def benchmark() -> dict:
@@ -73,6 +71,7 @@ def bars(benchmark: dict) -> BarArray:
 # 价格段测试
 # ──────────────────────────────────────────────────────────
 
+
 class TestSegments:
     """SegmentBuilder 输出价格段一致性测试。"""
 
@@ -82,8 +81,7 @@ class TestSegments:
         expected = benchmark["segments"][order_str]["count"]
         actual = generate_segments(bars, [int(order_str)])
         assert actual[order_str]["count"] == expected, (
-            f"order={order_str}: expected {expected} segments, "
-            f"got {actual[order_str]['count']}"
+            f"order={order_str}: expected {expected} segments, got {actual[order_str]['count']}"
         )
 
     @pytest.mark.parametrize("order_str", ["5", "9", "13"])
@@ -99,7 +97,7 @@ class TestSegments:
         )
 
         mismatches: list[str] = []
-        for i, (ae, ee) in enumerate(zip(actual_segs, expected_segs)):
+        for i, (ae, ee) in enumerate(zip(actual_segs, expected_segs, strict=False)):
             diffs = []
             if ae["start_idx"] != ee["start_idx"]:
                 diffs.append(f"start_idx: {ae['start_idx']} != {ee['start_idx']}")
@@ -118,17 +116,19 @@ class TestSegments:
             if abs(ae["total_volume"] - ee["total_volume"]) > 1e-4:
                 diffs.append(f"total_volume: {ae['total_volume']} != {ee['total_volume']}")
             if diffs:
-                mismatches.append(f"  seg[{i}] ({ae['start_idx']}→{ae['end_idx']}): " + "; ".join(diffs))
+                mismatches.append(
+                    f"  seg[{i}] ({ae['start_idx']}→{ae['end_idx']}): " + "; ".join(diffs)
+                )
 
         assert not mismatches, (
-            f"order={order_str}: {len(mismatches)} segments differ:\n"
-            + "\n".join(mismatches[:20])
+            f"order={order_str}: {len(mismatches)} segments differ:\n" + "\n".join(mismatches[:20])
         )
 
 
 # ──────────────────────────────────────────────────────────
 # 趋势线测试
 # ──────────────────────────────────────────────────────────
+
 
 class TestTrendLines:
     """TrendLineBuilder 输出趋势线一致性测试。"""
@@ -139,8 +139,7 @@ class TestTrendLines:
         expected = benchmark["trendlines"][order_str]["count"]
         actual = generate_trendlines(bars, [int(order_str)])
         assert actual[order_str]["count"] == expected, (
-            f"order={order_str}: expected {expected} trendlines, "
-            f"got {actual[order_str]['count']}"
+            f"order={order_str}: expected {expected} trendlines, got {actual[order_str]['count']}"
         )
 
     @pytest.mark.parametrize("order_str", ["5", "9", "13"])
@@ -156,7 +155,7 @@ class TestTrendLines:
         )
 
         mismatches: list[str] = []
-        for i, (ae, ee) in enumerate(zip(actual_lines, expected_lines)):
+        for i, (ae, ee) in enumerate(zip(actual_lines, expected_lines, strict=False)):
             diffs = []
             if ae["start_idx"] != ee["start_idx"]:
                 diffs.append(f"start_idx: {ae['start_idx']} != {ee['start_idx']}")
@@ -169,7 +168,9 @@ class TestTrendLines:
             if abs(ae["b"] - ee["b"]) > 1e-6:
                 diffs.append(f"b: {ae['b']} != {ee['b']}")
             if diffs:
-                mismatches.append(f"  line[{i}] ({ae['start_idx']}→{ae['end_idx']}): " + "; ".join(diffs))
+                mismatches.append(
+                    f"  line[{i}] ({ae['start_idx']}→{ae['end_idx']}): " + "; ".join(diffs)
+                )
 
         assert not mismatches, (
             f"order={order_str}: {len(mismatches)} trendlines differ:\n"
@@ -181,6 +182,7 @@ class TestTrendLines:
 # 形态（全链路）测试
 # ──────────────────────────────────────────────────────────
 
+
 class TestPatterns:
     """ZigZagDispatcher 全链路形态输出一致性测试。"""
 
@@ -188,9 +190,7 @@ class TestPatterns:
         """验证去重后形态总数与 golden data 一致。"""
         expected = benchmark["patterns"]["count"]
         actual = generate_patterns(bars, benchmark["config_orders"])
-        assert actual["count"] == expected, (
-            f"expected {expected} patterns, got {actual['count']}"
-        )
+        assert actual["count"] == expected, f"expected {expected} patterns, got {actual['count']}"
 
     def test_pattern_type_distribution(self, benchmark: dict, bars: BarArray):
         """验证各类型形态数量分布与 golden data 一致（快速定位差异类型）。"""
@@ -212,12 +212,11 @@ class TestPatterns:
         actual_pats = actual["patterns"]
 
         assert len(actual_pats) == len(expected_pats), (
-            f"pattern count mismatch (expected {len(expected_pats)}, "
-            f"got {len(actual_pats)})"
+            f"pattern count mismatch (expected {len(expected_pats)}, got {len(actual_pats)})"
         )
 
         mismatches: list[str] = []
-        for i, (ae, ee) in enumerate(zip(actual_pats, expected_pats)):
+        for i, (ae, ee) in enumerate(zip(actual_pats, expected_pats, strict=False)):
             diffs = []
             if ae["type"] != ee["type"]:
                 diffs.append(f"type: {ae['type']} != {ee['type']}")
@@ -249,7 +248,6 @@ class TestPatterns:
                     f"[{ae['start_index']}→{ae['end_index']}]: " + "; ".join(diffs)
                 )
 
-        assert not mismatches, (
-            f"{len(mismatches)} patterns differ from golden data:\n"
-            + "\n".join(mismatches[:20])
+        assert not mismatches, f"{len(mismatches)} patterns differ from golden data:\n" + "\n".join(
+            mismatches[:20]
         )

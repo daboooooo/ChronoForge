@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import FrozenInstanceError
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from kline_analysis.marketdata.market_profile import MARKET_PROFILES, MarketProfile
 from kline_analysis.marketdata.models import GapDensity, Market, VolumeQuality
@@ -52,25 +52,25 @@ class TestIsTradingHours:
         p = MARKET_PROFILES[Market.CRYPTO]
         # 任意时刻都应返回 True
         for hour in range(24):
-            ts = datetime(2026, 1, 5, hour, 0, tzinfo=timezone.utc)
+            ts = datetime(2026, 1, 5, hour, 0, tzinfo=UTC)
             assert p.is_trading_hours(ts) is True
 
     def test_cn_trading_hours(self):
         p = MARKET_PROFILES[Market.CN]
         # 北京时间 10:00 = UTC 02:00（周一）
-        ts = datetime(2026, 1, 5, 2, 0, tzinfo=timezone.utc)
+        ts = datetime(2026, 1, 5, 2, 0, tzinfo=UTC)
         assert p.is_trading_hours(ts) is True
 
     def test_cn_non_trading_hours(self):
         p = MARKET_PROFILES[Market.CN]
         # 北京时间 12:30（午休）= UTC 04:30
-        ts = datetime(2026, 1, 5, 4, 30, tzinfo=timezone.utc)
+        ts = datetime(2026, 1, 5, 4, 30, tzinfo=UTC)
         assert p.is_trading_hours(ts) is False
 
     def test_fx_24h(self):
         p = MARKET_PROFILES[Market.FX]
         for hour in range(24):
-            ts = datetime(2026, 1, 5, hour, 0, tzinfo=timezone.utc)
+            ts = datetime(2026, 1, 5, hour, 0, tzinfo=UTC)
             assert p.is_trading_hours(ts) is True
 
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from kline_analysis.analyzer.pipeline import AnalysisPipeline
 from kline_analysis.analyzer.result import AnalysisResult
@@ -31,9 +31,14 @@ from kline_analysis.structure.segment import SegmentBuilder
 def _make_bar(i: int, price: float = 100.0) -> Bar:
     """构造单根测试 K 线。"""
     return Bar(
-        timestamp=datetime(2026, 1, 1, i, tzinfo=timezone.utc),
-        open=price, high=price + 1, low=price - 1, close=price,
-        volume=1000.0, symbol="TEST", timeframe=Timeframe.H1,
+        timestamp=datetime(2026, 1, 1, i, tzinfo=UTC),
+        open=price,
+        high=price + 1,
+        low=price - 1,
+        close=price,
+        volume=1000.0,
+        symbol="TEST",
+        timeframe=Timeframe.H1,
     )
 
 
@@ -77,36 +82,44 @@ class TestDominantDirection:
 
     def test_long_majority_returns_long(self):
         """LONG 信号多 → LONG。"""
-        result = _make_result([
-            _make_signal(SignalDirection.LONG),
-            _make_signal(SignalDirection.LONG),
-            _make_signal(SignalDirection.SHORT),
-        ])
+        result = _make_result(
+            [
+                _make_signal(SignalDirection.LONG),
+                _make_signal(SignalDirection.LONG),
+                _make_signal(SignalDirection.SHORT),
+            ]
+        )
         assert result.dominant_direction == SignalDirection.LONG
 
     def test_short_majority_returns_short(self):
         """SHORT 信号多 → SHORT。"""
-        result = _make_result([
-            _make_signal(SignalDirection.SHORT),
-            _make_signal(SignalDirection.SHORT),
-            _make_signal(SignalDirection.LONG),
-        ])
+        result = _make_result(
+            [
+                _make_signal(SignalDirection.SHORT),
+                _make_signal(SignalDirection.SHORT),
+                _make_signal(SignalDirection.LONG),
+            ]
+        )
         assert result.dominant_direction == SignalDirection.SHORT
 
     def test_tie_returns_neutral(self):
         """多空数量相等 → NEUTRAL。"""
-        result = _make_result([
-            _make_signal(SignalDirection.LONG),
-            _make_signal(SignalDirection.SHORT),
-        ])
+        result = _make_result(
+            [
+                _make_signal(SignalDirection.LONG),
+                _make_signal(SignalDirection.SHORT),
+            ]
+        )
         assert result.dominant_direction == SignalDirection.NEUTRAL
 
     def test_only_neutral_returns_neutral(self):
         """仅有 NEUTRAL 信号 → NEUTRAL。"""
-        result = _make_result([
-            _make_signal(SignalDirection.NEUTRAL),
-            _make_signal(SignalDirection.NEUTRAL),
-        ])
+        result = _make_result(
+            [
+                _make_signal(SignalDirection.NEUTRAL),
+                _make_signal(SignalDirection.NEUTRAL),
+            ]
+        )
         assert result.dominant_direction == SignalDirection.NEUTRAL
 
 
@@ -124,10 +137,12 @@ class TestToMultiTFInput:
 
     def test_returns_dominant_direction(self):
         """to_multi_tf_input 携带 dominant_direction。"""
-        result = _make_result([
-            _make_signal(SignalDirection.LONG),
-            _make_signal(SignalDirection.LONG),
-        ])
+        result = _make_result(
+            [
+                _make_signal(SignalDirection.LONG),
+                _make_signal(SignalDirection.LONG),
+            ]
+        )
         mti = result.to_multi_tf_input(Timeframe.D1)
         assert mti.dominant_direction == SignalDirection.LONG
 
@@ -157,32 +172,39 @@ class _MockDataSource:
     def __init__(self, bars: list[Bar]) -> None:
         self._bars = bars
 
-    def fetch_bars(self, symbol: str, timeframe: Timeframe,
-                   start: datetime, end: datetime) -> BarArray:
+    def fetch_bars(
+        self, symbol: str, timeframe: Timeframe, start: datetime, end: datetime
+    ) -> BarArray:
         filtered = [b for b in self._bars if start <= b.timestamp < end]
         return BarArray.from_bars(filtered)
 
     def list_symbols(self, market: Market) -> list[str]:
         return ["TEST"]
 
-    def fetch_corporate_actions(self, symbol: str,
-                                start: datetime, end: datetime) -> list:
+    def fetch_corporate_actions(self, symbol: str, start: datetime, end: datetime) -> list:
         return []
 
 
 def _make_synthetic_bars(n: int = 60, base_price: float = 100.0) -> list[Bar]:
     """构造 n 根合成 K 线（三角波，确保产生反转点）。"""
-    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, tzinfo=UTC)
     bars: list[Bar] = []
     for i in range(n):
         ts = base + timedelta(hours=i)
         osc = 10.0 * (i % 20 - 10) / 10.0
         close = base_price + osc
-        bars.append(Bar(
-            timestamp=ts, open=close - 0.5, high=close + 2.0,
-            low=close - 2.0, close=close, volume=1000.0 + i * 10,
-            symbol="TEST", timeframe=Timeframe.H1,
-        ))
+        bars.append(
+            Bar(
+                timestamp=ts,
+                open=close - 0.5,
+                high=close + 2.0,
+                low=close - 2.0,
+                close=close,
+                volume=1000.0 + i * 10,
+                symbol="TEST",
+                timeframe=Timeframe.H1,
+            )
+        )
     return bars
 
 
@@ -205,11 +227,17 @@ def _build_pipeline(bars: list[Bar], is_realtime: bool = False) -> AnalysisPipel
 
     return AnalysisPipeline(
         marketdata=_MockDataSource(bars),
-        atr=atr, ema_144=ema144, ema_169=ema169, vegas=vegas,
-        scanner=scanner, segment_builder=segment_builder,
-        envelope_fitter=envelope_fitter, dispatcher=dispatcher,
+        atr=atr,
+        ema_144=ema144,
+        ema_169=ema169,
+        vegas=vegas,
+        scanner=scanner,
+        segment_builder=segment_builder,
+        envelope_fitter=envelope_fitter,
+        dispatcher=dispatcher,
         signal_generator=signal_generator,
-        market_profile=market_profile, config=config,
+        market_profile=market_profile,
+        config=config,
     )
 
 

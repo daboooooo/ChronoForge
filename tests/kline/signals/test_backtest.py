@@ -2,6 +2,7 @@
 
 覆盖 P6-1 数据加载器、P6-2 固定持有期、P6-3 SL/TP 触发、P6-4 统计聚合。
 """
+
 from __future__ import annotations
 
 import json
@@ -34,12 +35,30 @@ class TestLoadBacktestData:
             "symbol": "BTC_USDT",
             "period": "1h",
             "ohlc": [
-                {"time": 1700000000, "open": 100, "high": 105, "low": 95,
-                 "close": 102, "volume": 1000},
-                {"time": 1700003600, "open": 102, "high": 108, "low": 101,
-                 "close": 107, "volume": 1200},
-                {"time": 1700007200, "open": 107, "high": 110, "low": 106,
-                 "close": 109, "volume": 900},
+                {
+                    "time": 1700000000,
+                    "open": 100,
+                    "high": 105,
+                    "low": 95,
+                    "close": 102,
+                    "volume": 1000,
+                },
+                {
+                    "time": 1700003600,
+                    "open": 102,
+                    "high": 108,
+                    "low": 101,
+                    "close": 107,
+                    "volume": 1200,
+                },
+                {
+                    "time": 1700007200,
+                    "open": 107,
+                    "high": 110,
+                    "low": 106,
+                    "close": 109,
+                    "volume": 900,
+                },
             ],
             "signals": [
                 {
@@ -90,12 +109,33 @@ class TestLoadBacktestData:
         data = {
             "ohlc": [{"time": 1, "open": 1, "high": 1, "low": 1, "close": 1, "volume": 1}],
             "signals": [
-                {"signal_id": "n", "index": 0, "timestamp": 1, "direction": "neutral",
-                 "source": "", "score": 0, "entry_price": 1.0},
-                {"signal_id": "m", "index": 0, "timestamp": 1, "direction": "long",
-                 "source": "", "score": 0, "entry_price": None},
-                {"signal_id": "ok", "index": 0, "timestamp": 1, "direction": "long",
-                 "source": "", "score": 0, "entry_price": 1.0},
+                {
+                    "signal_id": "n",
+                    "index": 0,
+                    "timestamp": 1,
+                    "direction": "neutral",
+                    "source": "",
+                    "score": 0,
+                    "entry_price": 1.0,
+                },
+                {
+                    "signal_id": "m",
+                    "index": 0,
+                    "timestamp": 1,
+                    "direction": "long",
+                    "source": "",
+                    "score": 0,
+                    "entry_price": None,
+                },
+                {
+                    "signal_id": "ok",
+                    "index": 0,
+                    "timestamp": 1,
+                    "direction": "long",
+                    "source": "",
+                    "score": 0,
+                    "entry_price": 1.0,
+                },
             ],
         }
         json_path = tmp_path / "f.json"
@@ -183,8 +223,9 @@ class TestFixedHoldBacktest:
     def test_short_signal_profit(self):
         """SHORT 信号，持有 5 根后收盘价下跌 → 正收益。"""
         bars = _make_bars(start_price=100, step=-1)
-        signal = _make_signal(signal_id="t2", direction="short", entry_price=100.0,
-                              pattern_type="double_top")
+        signal = _make_signal(
+            signal_id="t2", direction="short", entry_price=100.0, pattern_type="double_top"
+        )
         result = backtest_fixed_hold(signal, bars, hold_bars=5)
         assert result is not None
         assert result.direction == "short"
@@ -208,12 +249,18 @@ class TestFixedHoldBacktest:
         # first_seen_timestamp 晚于最后一根 K 线
         signal = _make_signal(timestamp=1800000000.0)
         signal = BacktestSignal(
-            signal_id=signal.signal_id, index=signal.index,
-            timestamp=signal.timestamp, direction=signal.direction,
-            source=signal.source, score=signal.score,
-            pattern_type=signal.pattern_type, entry_price=signal.entry_price,
-            stop_loss_hint=signal.stop_loss_hint, target_hint=signal.target_hint,
-            is_valid=signal.is_valid, is_tradable=signal.is_tradable,
+            signal_id=signal.signal_id,
+            index=signal.index,
+            timestamp=signal.timestamp,
+            direction=signal.direction,
+            source=signal.source,
+            score=signal.score,
+            pattern_type=signal.pattern_type,
+            entry_price=signal.entry_price,
+            stop_loss_hint=signal.stop_loss_hint,
+            target_hint=signal.target_hint,
+            is_valid=signal.is_valid,
+            is_tradable=signal.is_tradable,
             first_seen_timestamp=1800000000.0,
         )
         # backtest_fixed_hold 入口
@@ -233,11 +280,18 @@ class TestFixedHoldBacktest:
         # bars[3].time = 1700000000 + 3*3600 = 17000010800
         ts = float(bars[3].time)
         signal = BacktestSignal(
-            signal_id="s1", index=3, timestamp=ts,
-            direction="long", source="test", score=75.0,
-            pattern_type="", entry_price=103.0,
-            stop_loss_hint=None, target_hint=None,
-            is_valid=True, is_tradable=True,
+            signal_id="s1",
+            index=3,
+            timestamp=ts,
+            direction="long",
+            source="test",
+            score=75.0,
+            pattern_type="",
+            entry_price=103.0,
+            stop_loss_hint=None,
+            target_hint=None,
+            is_valid=True,
+            is_tradable=True,
             # 不传 first_seen_timestamp，应回退到 timestamp
         )
         # 回退生效
@@ -258,12 +312,12 @@ class TestSlTpBacktest:
         """LONG 信号，价格跌破 stop_loss → 止损退出。"""
         # close 恒为 100，low 持续下探：99, 98, 97, 96, 95(<=SL)
         bars = [
-            BacktestBar(time=1700000000 + i * 3600, open=100, high=102,
-                        low=99 - i, close=99, volume=1000)
+            BacktestBar(
+                time=1700000000 + i * 3600, open=100, high=102, low=99 - i, close=99, volume=1000
+            )
             for i in range(5)
         ]
-        signal = _make_signal(direction="long", entry_price=100.0,
-                              stop_loss=95.0, target=110.0)
+        signal = _make_signal(direction="long", entry_price=100.0, stop_loss=95.0, target=110.0)
         result = backtest_sl_tp(signal, bars, max_hold=20)
         assert result is not None
         assert result.exit_reason == "stop_loss"
@@ -274,12 +328,17 @@ class TestSlTpBacktest:
         """LONG 信号，价格涨破 target → 止盈退出。"""
         # high 持续上探：105,107,109,111(>=TP=110)
         bars = [
-            BacktestBar(time=1700000000 + i * 3600, open=100, high=105 + i * 2,
-                        low=99, close=104 + i * 2, volume=1000)
+            BacktestBar(
+                time=1700000000 + i * 3600,
+                open=100,
+                high=105 + i * 2,
+                low=99,
+                close=104 + i * 2,
+                volume=1000,
+            )
             for i in range(5)
         ]
-        signal = _make_signal(direction="long", entry_price=100.0,
-                              stop_loss=95.0, target=110.0)
+        signal = _make_signal(direction="long", entry_price=100.0, stop_loss=95.0, target=110.0)
         result = backtest_sl_tp(signal, bars, max_hold=20)
         assert result is not None
         assert result.exit_reason == "take_profit"
@@ -299,12 +358,19 @@ class TestSlTpBacktest:
         """SHORT 信号，价格涨破 stop_loss → 止损退出。"""
         # high 持续上探：105,107,109,111(>=SL=110)
         bars = [
-            BacktestBar(time=1700000000 + i * 3600, open=100, high=105 + i * 2,
-                        low=99, close=100, volume=1000)
+            BacktestBar(
+                time=1700000000 + i * 3600,
+                open=100,
+                high=105 + i * 2,
+                low=99,
+                close=100,
+                volume=1000,
+            )
             for i in range(5)
         ]
-        signal = _make_signal(signal_id="ssl", direction="short", entry_price=100.0,
-                              stop_loss=110.0, target=90.0)
+        signal = _make_signal(
+            signal_id="ssl", direction="short", entry_price=100.0, stop_loss=110.0, target=90.0
+        )
         result = backtest_sl_tp(signal, bars, max_hold=20)
         assert result is not None
         assert result.exit_reason == "stop_loss"

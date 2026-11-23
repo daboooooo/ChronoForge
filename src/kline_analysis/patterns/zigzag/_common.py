@@ -113,7 +113,12 @@ def pole_peaks_valleys(
             lo = max(0, i - order)
             hi = min(n, i + order + 1)
             window_vals = [group[j].pole for j in range(lo, hi)]
-            if take_max and p.pole == max(window_vals) or (not take_max) and p.pole == min(window_vals):
+            if (
+                take_max
+                and p.pole == max(window_vals)
+                or (not take_max)
+                and p.pole == min(window_vals)
+            ):
                 result.append(p)
         return result
 
@@ -140,10 +145,7 @@ def filter_confirmed_envelopes(envelopes: list[Envelope]) -> list[Envelope]:
     Returns:
         仅含起点为 ``CONFIRMED`` 状态的包络线列表（终点状态不限）。
     """
-    return [
-        e for e in envelopes
-        if e.start_point.status != PointStatus.TENTATIVE
-    ]
+    return [e for e in envelopes if e.start_point.status != PointStatus.TENTATIVE]
 
 
 # ---------------------------------------------------------------------------
@@ -224,10 +226,7 @@ def compute_amplitudes(points: list[ReversalPoint]) -> list[float]:
     """
     if len(points) < 2:
         return []
-    return [
-        abs(points[i].pole - points[i - 1].pole)
-        for i in range(1, len(points))
-    ]
+    return [abs(points[i].pole - points[i - 1].pole) for i in range(1, len(points))]
 
 
 # ---------------------------------------------------------------------------
@@ -355,7 +354,11 @@ def envelope_pair_involved_tentative(
     Returns:
         任意端点为 ``TENTATIVE`` 时返回 ``True``。
     """
-    return has_tentative([
-        peak.start_point, peak.end_point,
-        valley.start_point, valley.end_point,
-    ])
+    return has_tentative(
+        [
+            peak.start_point,
+            peak.end_point,
+            valley.start_point,
+            valley.end_point,
+        ]
+    )

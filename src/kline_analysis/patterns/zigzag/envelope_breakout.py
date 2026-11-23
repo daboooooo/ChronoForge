@@ -26,8 +26,8 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING
 
-from ...structure.models import Envelope, PoleType, Segment
 from ...structure._common import is_peak
+from ...structure.models import Envelope, PoleType, Segment
 from .._common import bar_timestamp
 from ..models import Pattern, PatternDirection, PatternType
 from ..registry import PatternRecognizer
@@ -83,9 +83,7 @@ class EnvelopeBreakoutRecognizer(PatternRecognizer):
 
         # 行情末端：最新已确认反转点 index。near_* 仅对终于该点的段有意义
         # （"当前最新段贴近某条包络线"），历史段贴近线不产出 near。
-        latest_point_index = max(
-            (p.index for p in ctx.reversal_points), default=-1
-        )
+        latest_point_index = max((p.index for p in ctx.reversal_points), default=-1)
 
         # 对齐 v1 (pattern.py:192-210): peak envelopes 只与 end_point 为 peak 的
         # segments 配对（v1 称为 rising_segments，因为 start=valley→end=peak），
@@ -107,9 +105,7 @@ class EnvelopeBreakoutRecognizer(PatternRecognizer):
                 # 在线内也构不成 break），跳过该组合。
                 if segment.end_point.index in touch_indexes:
                     continue
-                pat = self._try_build(
-                    ctx, envelope, segment, is_peak_envelope, latest_point_index
-                )
+                pat = self._try_build(ctx, envelope, segment, is_peak_envelope, latest_point_index)
                 if pat is not None:
                     patterns.append(pat)
 
@@ -121,7 +117,8 @@ class EnvelopeBreakoutRecognizer(PatternRecognizer):
             current = best_by_touch.get(touch_idx)
             current_dist = (
                 current.extra_data.get("relative_distance", float("inf"))
-                if current is not None else float("inf")
+                if current is not None
+                else float("inf")
             )
             new_dist = pattern.extra_data.get("relative_distance", float("inf"))
             if new_dist < current_dist:
@@ -205,7 +202,8 @@ class EnvelopeBreakoutRecognizer(PatternRecognizer):
         # 包络线"信号（含平行线回退 near 的分支）。突破形态不受此约束
         # （已有 eb_max_break_span 新鲜度过滤）。
         if (
-            pattern_type in (
+            pattern_type
+            in (
                 PatternType.NEAR_PEAK_ENVELOPE.value,
                 PatternType.NEAR_VALLEY_ENVELOPE.value,
             )
@@ -253,17 +251,13 @@ class EnvelopeBreakoutRecognizer(PatternRecognizer):
             )
 
         # 2. 距离度：1 - min(relative_distance / approaching_threshold, 1)
-        distance_to_line = clamp01(
-            1.0 - min(relative_distance / cfg.eb_approaching_threshold, 1.0)
-        )
+        distance_to_line = clamp01(1.0 - min(relative_distance / cfg.eb_approaching_threshold, 1.0))
 
         # 3. 突破新鲜度：1 - (end_idx - break_idx) / max_break_span
         #    仅突破形态；接近形态为 1.0
         if is_break:
             time_since_break = segment.end_point.index - break_idx
-            breakout_freshness = clamp01(
-                1.0 - time_since_break / cfg.eb_max_break_span
-            )
+            breakout_freshness = clamp01(1.0 - time_since_break / cfg.eb_max_break_span)
         else:
             breakout_freshness = 1.0
 
@@ -295,10 +289,7 @@ class EnvelopeBreakoutRecognizer(PatternRecognizer):
         end_ts = bar_timestamp(ctx.bars, end_index)
 
         # === 段数 ===
-        pts_in_range = [
-            p for p in ctx.reversal_points
-            if start_index <= p.index <= end_index
-        ]
+        pts_in_range = [p for p in ctx.reversal_points if start_index <= p.index <= end_index]
         segments_count = max(len(pts_in_range) - 1, 1)
 
         # === 波动率 ===
@@ -308,8 +299,10 @@ class EnvelopeBreakoutRecognizer(PatternRecognizer):
 
         # === TENTATIVE 检查 ===
         involved_points = [
-            envelope.start_point, envelope.end_point,
-            segment.start_point, segment.end_point,
+            envelope.start_point,
+            envelope.end_point,
+            segment.start_point,
+            segment.end_point,
         ]
         tentative = has_tentative(involved_points)
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from kline_analysis.marketdata.adjustment import CorporateAction, adjust_bars_forward
 from kline_analysis.marketdata.bar_array import BarArray
@@ -10,13 +10,17 @@ from kline_analysis.marketdata.models import Bar
 
 
 def _make_bars() -> BarArray:
-    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, tzinfo=UTC)
     return BarArray.from_bars(
         [
             Bar(timestamp=base, open=100, high=105, low=95, close=102, volume=10),
             Bar(
-                timestamp=datetime(2026, 1, 2, tzinfo=timezone.utc),
-                open=102, high=107, low=97, close=104, volume=10,
+                timestamp=datetime(2026, 1, 2, tzinfo=UTC),
+                open=102,
+                high=107,
+                low=97,
+                close=104,
+                volume=10,
             ),
         ]
     )
@@ -25,7 +29,7 @@ def _make_bars() -> BarArray:
 class TestCorporateAction:
     def test_frozen(self):
         a = CorporateAction(
-            timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            timestamp=datetime(2026, 1, 1, tzinfo=UTC),
             action_type="split",
             ratio=2.0,
         )
@@ -44,7 +48,7 @@ class TestAdjustForward:
         # 1月2日 1拆2：1月1日的价格应除以2
         actions = [
             CorporateAction(
-                timestamp=datetime(2026, 1, 2, tzinfo=timezone.utc),
+                timestamp=datetime(2026, 1, 2, tzinfo=UTC),
                 action_type="split",
                 ratio=2.0,
             )
@@ -59,7 +63,7 @@ class TestAdjustForward:
         # 1月2日每股分红2元：1月1日的价格应减2
         actions = [
             CorporateAction(
-                timestamp=datetime(2026, 1, 2, tzinfo=timezone.utc),
+                timestamp=datetime(2026, 1, 2, tzinfo=UTC),
                 action_type="dividend",
                 ratio=2.0,
             )
@@ -72,12 +76,12 @@ class TestAdjustForward:
         bars = _make_bars()
         actions = [
             CorporateAction(
-                timestamp=datetime(2026, 1, 2, tzinfo=timezone.utc),
+                timestamp=datetime(2026, 1, 2, tzinfo=UTC),
                 action_type="split",
                 ratio=2.0,
             ),
             CorporateAction(
-                timestamp=datetime(2026, 1, 3, tzinfo=timezone.utc),
+                timestamp=datetime(2026, 1, 3, tzinfo=UTC),
                 action_type="dividend",
                 ratio=1.0,
             ),

@@ -14,7 +14,7 @@
 from __future__ import annotations
 
 import math
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from ..exceptions import DataValidationError
@@ -40,9 +40,7 @@ def _resolve_dates(df: Any) -> list[datetime]:
     """
     import pandas as pd
 
-    date_col = next(
-        (c for c in df.columns if str(c).strip().lower() in _DATE_COLUMNS), None
-    )
+    date_col = next((c for c in df.columns if str(c).strip().lower() in _DATE_COLUMNS), None)
     if date_col is not None:
         raw = df[date_col]
     else:
@@ -60,8 +58,8 @@ def _resolve_dates(df: Any) -> list[datetime]:
     for ts in ts_list:
         dt = ts.to_pydatetime()
         if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        result.append(dt.astimezone(timezone.utc))
+            dt = dt.replace(tzinfo=UTC)
+        result.append(dt.astimezone(UTC))
     return result
 
 
@@ -87,8 +85,7 @@ def _frame_to_bars(df: Any, symbol: str, timeframe: Timeframe) -> list[Bar]:
         value_cols = [c for c in df.columns if c not in date_cols]
         if len(value_cols) != 1:
             raise DataValidationError(
-                "数据列既不是完整 OHLCV，也不是『日期 + 单个值』序列；"
-                f"实际列: {list(df.columns)}"
+                f"数据列既不是完整 OHLCV，也不是『日期 + 单个值』序列；实际列: {list(df.columns)}"
             )
         value_col = value_cols[0]
 
@@ -96,9 +93,7 @@ def _frame_to_bars(df: Any, symbol: str, timeframe: Timeframe) -> list[Bar]:
     bars: list[Bar] = []
     for i, (_, row) in enumerate(df.iterrows()):
         if has_ohlc:
-            o, h, low, c = (
-                float(row[price_cols[name]]) for name in _PRICE_COLUMNS
-            )
+            o, h, low, c = (float(row[price_cols[name]]) for name in _PRICE_COLUMNS)
             v = float(row[vol_col]) if vol_col is not None else 1.0
             amount = float(row[amount_col]) if amount_col is not None else None
             values = (o, h, low, c, v)

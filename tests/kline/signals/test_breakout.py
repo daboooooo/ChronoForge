@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import numpy as np
 import pytest
@@ -17,6 +17,7 @@ from kline_analysis.signals.models import ConfirmationResult
 # ---------------------------------------------------------------------------
 # 测试数据构造
 # ---------------------------------------------------------------------------
+
 
 def _make_bars(
     n: int = 30,
@@ -36,7 +37,7 @@ def _make_bars(
         breakout_dir: "up" 或 "down"
         volume_at_breakout: 突破 K 线的成交量（用于测试量能配合）
     """
-    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, tzinfo=UTC)
     bars: list[Bar] = []
     for i in range(n):
         ts = base + timedelta(hours=i)
@@ -212,7 +213,7 @@ class TestMagnitudeOK:
         # 手动构造一根微跌破的 K 线
         # 找到 idx=21 的 bar，修改为微跌破
         # 由于 BarArray 不可变，重新构造
-        base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        base = datetime(2026, 1, 1, tzinfo=UTC)
         new_bars = []
         for i in range(30):
             ts = base + timedelta(hours=i)
@@ -250,7 +251,7 @@ class TestMagnitudeOK:
         """
         # 颈线 105，ATR=4（占颈线 ~3.8%，高波动档 3%~5%），阈值应放宽至 5%
         # P0-C: post_start = end_index(20) + order(5) + 1 = 26
-        base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        base = datetime(2026, 1, 1, tzinfo=UTC)
         new_bars = []
         for i in range(30):
             ts = base + timedelta(hours=i)
@@ -313,7 +314,7 @@ class TestMagnitudeOK:
         """
         # 颈线 105，ATR=20（占价格 ~19%，极高波动档 > 10%），阈值应放宽至 8%
         # P0-C: post_start = end_index(20) + order(5) + 1 = 26
-        base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        base = datetime(2026, 1, 1, tzinfo=UTC)
         new_bars = []
         for i in range(30):
             ts = base + timedelta(hours=i)
@@ -375,7 +376,7 @@ class TestMagnitudeOK:
         依据 chart_patterns_reference.md §7.1：低波动品种（如外汇）收窄至 1%~2%。
         """
         # 颈线 105，ATR=0.5（占价格 ~0.48%，低波动档 ≤ 1%），阈值应收窄至 1%
-        base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        base = datetime(2026, 1, 1, tzinfo=UTC)
         new_bars = []
         for i in range(30):
             ts = base + timedelta(hours=i)
@@ -436,7 +437,7 @@ class TestThreeDayHolds:
     def test_short_holds_below_neckline_3_days(self, crypto_profile):
         """SHORT 形态：突破后 3 日内价格未回到颈线之上 → three_day_holds=True。"""
         # 颈线 105，idx 21 起跌破并持续下跌
-        base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        base = datetime(2026, 1, 1, tzinfo=UTC)
         new_bars = []
         for i in range(30):
             ts = base + timedelta(hours=i)
@@ -466,7 +467,7 @@ class TestThreeDayHolds:
     def test_short_returns_into_pattern_fails(self, crypto_profile):
         """SHORT 形态：突破后 3 日内价格回到颈线之上 → three_day_holds=False。"""
         # 颈线 105，idx 21 跌破，idx 22 回到颈线之上
-        base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        base = datetime(2026, 1, 1, tzinfo=UTC)
         new_bars = []
         for i in range(30):
             ts = base + timedelta(hours=i)
@@ -510,8 +511,9 @@ class TestVolumeConfirms:
     def test_short_volume_not_required(self, crypto_profile):
         """SHORT 形态：向下突破不要求量能配合（无量也可）→ volume_confirms=True。"""
         # 突破时量能与平时相当
-        bars = _make_bars(30, start_price=100.0, breakout_idx=21, breakout_dir="down",
-                          volume_at_breakout=1000.0)
+        bars = _make_bars(
+            30, start_price=100.0, breakout_idx=21, breakout_dir="down", volume_at_breakout=1000.0
+        )
         bundle = _make_bundle(30)
         pattern = _make_top_pattern(end_index=20, neckline=105.0)
         result = BreakoutConfirmator().confirm(pattern, bars, bundle, crypto_profile)
@@ -521,8 +523,9 @@ class TestVolumeConfirms:
         """LONG 形态：向上突破需量能配合（≥ 1.5 倍均量）→ 量能足则 True。"""
         # 突破时量能是平时的 2 倍
         # P0-C: post_start = end_index(20) + order(5) + 1 = 26
-        bars = _make_bars(30, start_price=100.0, breakout_idx=26, breakout_dir="up",
-                          volume_at_breakout=3000.0)  # 平时约 1000~1300
+        bars = _make_bars(
+            30, start_price=100.0, breakout_idx=26, breakout_dir="up", volume_at_breakout=3000.0
+        )  # 平时约 1000~1300
         bundle = _make_bundle(30)
         pattern = _make_bottom_pattern(end_index=20, neckline=95.0)
         result = BreakoutConfirmator().confirm(pattern, bars, bundle, crypto_profile)
@@ -532,8 +535,9 @@ class TestVolumeConfirms:
         """LONG 形态：向上突破量能不足 → volume_confirms=False。"""
         # 突破时量能与平时相当
         # P0-C: post_start = end_index(20) + order(5) + 1 = 26
-        bars = _make_bars(30, start_price=100.0, breakout_idx=26, breakout_dir="up",
-                          volume_at_breakout=1000.0)
+        bars = _make_bars(
+            30, start_price=100.0, breakout_idx=26, breakout_dir="up", volume_at_breakout=1000.0
+        )
         bundle = _make_bundle(30)
         pattern = _make_bottom_pattern(end_index=20, neckline=95.0)
         result = BreakoutConfirmator().confirm(pattern, bars, bundle, crypto_profile)
@@ -544,7 +548,7 @@ class TestConfirmed:
     def test_all_conditions_met_confirmed(self, crypto_profile):
         """4 条件全部满足 → confirmed=True。"""
         # SHORT 形态：idx 21 起大幅跌破颈线 105 并持续下跌
-        base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        base = datetime(2026, 1, 1, tzinfo=UTC)
         new_bars = []
         for i in range(30):
             ts = base + timedelta(hours=i)
@@ -579,7 +583,7 @@ class TestConfirmed:
     def test_any_condition_fails_not_confirmed(self, crypto_profile):
         """任一条件失败 → confirmed=False（量能不足的 LONG 突破）。"""
         # LONG 形态：idx 21 突破颈线 95，量能不足
-        base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        base = datetime(2026, 1, 1, tzinfo=UTC)
         new_bars = []
         for i in range(30):
             ts = base + timedelta(hours=i)
@@ -641,7 +645,7 @@ class TestNecklineExtraction:
 class TestNoTentative:
     def test_tentative_pattern_still_confirmed_but_flagged(self, crypto_profile):
         """TENTATIVE 形态仍可被确认（不在 breakout 层过滤，由 generator 过滤）。"""
-        base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        base = datetime(2026, 1, 1, tzinfo=UTC)
         new_bars = []
         for i in range(30):
             ts = base + timedelta(hours=i)
@@ -683,7 +687,7 @@ class TestFalseBreakoutDetector:
         from kline_analysis.signals.breakout import FalseBreakoutDetector
 
         # 颈线 105，idx 21 跌破至 100，idx 23 回到 106（假突破）
-        base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        base = datetime(2026, 1, 1, tzinfo=UTC)
         new_bars = []
         for i in range(30):
             ts = base + timedelta(hours=i)
@@ -718,7 +722,7 @@ class TestFalseBreakoutDetector:
         """SHORT 形态：突破后窗口内收盘价始终在颈线之下 → 非假突破。"""
         from kline_analysis.signals.breakout import FalseBreakoutDetector
 
-        base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        base = datetime(2026, 1, 1, tzinfo=UTC)
         new_bars = []
         for i in range(30):
             ts = base + timedelta(hours=i)
@@ -749,7 +753,7 @@ class TestFalseBreakoutDetector:
         from kline_analysis.signals.breakout import FalseBreakoutDetector
 
         # 颈线 95，idx 21 突破至 100，idx 24 回到 94（假突破）
-        base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        base = datetime(2026, 1, 1, tzinfo=UTC)
         new_bars = []
         for i in range(30):
             ts = base + timedelta(hours=i)
@@ -805,7 +809,7 @@ class TestFalseBreakoutDetector:
         from kline_analysis.signals.breakout import FalseBreakoutDetector
 
         # 构造一个确认通过但后续回到颈线之上的场景
-        base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        base = datetime(2026, 1, 1, tzinfo=UTC)
         new_bars = []
         for i in range(30):
             ts = base + timedelta(hours=i)
@@ -862,7 +866,7 @@ class TestFalseBreakoutDetector:
 
         # P0-C: post_start = end_index(20) + order(5) + 1 = 26
         # detection_window=3，idx 26 突破，idx 29（窗口外）才回到颈线之上
-        base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        base = datetime(2026, 1, 1, tzinfo=UTC)
         new_bars = []
         for i in range(30):
             ts = base + timedelta(hours=i)
@@ -900,7 +904,7 @@ class TestFalseBreakoutDetector:
         """has_volume_shrink 检测量能萎缩。"""
         from kline_analysis.signals.breakout import FalseBreakoutDetector
 
-        base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        base = datetime(2026, 1, 1, tzinfo=UTC)
         new_bars = []
         for i in range(30):
             ts = base + timedelta(hours=i)
@@ -989,7 +993,7 @@ def _make_neutral_bars(
         magnitude_pct: 突破幅度（相对 breakout_level 的绝对值）
         volume_at_breakout: 突破 K 线成交量
     """
-    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, tzinfo=UTC)
     bars: list[Bar] = []
     abs_level = abs(breakout_level)
     for i in range(n):
@@ -1013,8 +1017,10 @@ def _make_neutral_bars(
                 close = breakout_level - delta
         high = close + 1.0
         low = close - 1.0
-        vol = 1500.0 if i == breakout_idx and volume_at_breakout is None else (
-            volume_at_breakout if i == breakout_idx else 1000.0 + i * 10
+        vol = (
+            1500.0
+            if i == breakout_idx and volume_at_breakout is None
+            else (volume_at_breakout if i == breakout_idx else 1000.0 + i * 10)
         )
         bars.append(
             Bar(
@@ -1043,9 +1049,7 @@ class TestNeutralDirection:
 
         向下突破不强制量能，3 日原则通过且幅度达标 → confirmed=True。
         """
-        bars = _make_neutral_bars(
-            breakout_dir="down", breakout_level=100.0, magnitude_pct=0.05
-        )
+        bars = _make_neutral_bars(breakout_dir="down", breakout_level=100.0, magnitude_pct=0.05)
         bundle = _make_bundle(30, atr_value=2.0)
         pattern = _make_neutral_pattern(end_index=20, breakout_level=100.0)
         result = BreakoutConfirmator().confirm(pattern, bars, bundle, crypto_profile)
@@ -1095,7 +1099,7 @@ class TestNeutralDirection:
         构造场景：突破 K 线（post_start）向上突破，但末根 K 线（bars[-1]）
         收盘价 < breakout_level。若误用 bars[-1] 会误判为 SHORT。
         """
-        base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        base = datetime(2026, 1, 1, tzinfo=UTC)
         bars_list: list[Bar] = []
         for i in range(30):
             ts = base + timedelta(hours=i)
@@ -1152,7 +1156,7 @@ class TestBreakoutLevelBoundary:
 
     def test_breakout_level_zero_magnitude_zero(self, crypto_profile):
         """breakout_level=0：denom=0 → breakout_magnitude_pct=0 → magnitude_ok=False。"""
-        base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        base = datetime(2026, 1, 1, tzinfo=UTC)
         bars_list: list[Bar] = []
         for i in range(30):
             ts = base + timedelta(hours=i)
@@ -1197,7 +1201,7 @@ class TestBreakoutLevelBoundary:
         验证 abs() 分母正确，不产生负数或除零异常。
         """
         # P0-C: post_start = end_index(20) + order(5) + 1 = 26
-        base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        base = datetime(2026, 1, 1, tzinfo=UTC)
         bars_list: list[Bar] = []
         for i in range(30):
             ts = base + timedelta(hours=i)

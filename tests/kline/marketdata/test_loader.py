@@ -43,12 +43,10 @@ class TestLoadToBarArray:
 
     def test_value_series_with_date_column(self):
         """『日期 + 单值』列：O=H=L=C=值，V=1。"""
-        df = pd.DataFrame(
-            {"date": ["2024-01-01", "2024-01-02"], "value": [100.0, 101.5]}
-        )
+        df = pd.DataFrame({"date": ["2024-01-01", "2024-01-02"], "value": [100.0, 101.5]})
         result = load_to_bar_array(df)
         assert len(result) == 2
-        for bar, expected in zip(result, (100.0, 101.5)):
+        for bar, expected in zip(result, (100.0, 101.5), strict=False):
             assert bar.open == bar.high == bar.low == bar.close == expected
             assert bar.volume == 1.0
 
