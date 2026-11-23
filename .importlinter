@@ -1,6 +1,8 @@
 # 依据 docs/design/09-testing-plan.md §2（冻结：D10 §0.2 不可决定项）
 [importlinter]
-root_package = chronoforge
+root_packages =
+    chronoforge
+    kline_analysis
 
 [importlinter:contract:layers]
 name = Layered dependency
@@ -21,3 +23,11 @@ source_modules =
     chronoforge.features
 forbidden_modules =
     chronoforge.connectors
+
+[importlinter:contract:forbidden_kline_chronoforge]
+name = kline_analysis must not import chronoforge（依赖单向：chronoforge → kline_analysis）
+type = forbidden
+source_modules =
+    kline_analysis
+forbidden_modules =
+    chronoforge

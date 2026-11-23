@@ -22,6 +22,8 @@ dependencies = [
     "structlog>=24.1",            # 结构化日志（实施基线）
     "rich>=15,<16",               # 终端渲染（日志/表格/进度统一入口）
     "pyyaml>=6,<7",               # TGA taxonomy/calendar YAML 配置（TGA §10.2）
+    "numpy>=1.24",                # kline_analysis 技术分析数值计算
+    "scipy>=1.10",                # kline_analysis 包络拟合优化
 ]
 
 [project.optional-dependencies]
@@ -34,9 +36,12 @@ dev = [
     "mypy>=1.11",
     "pip-audit>=2.7",
 ]
+kline-accel = [
+    "numba>=0.59",                # kline_analysis 可选 JIT 加速（缺省回退纯 Python）
+]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/chronoforge"]
+packages = ["src/chronoforge", "src/kline_analysis"]
 
 [project.scripts]
 chronoforge = "chronoforge.cli.main:app"
