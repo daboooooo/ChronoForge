@@ -11,7 +11,9 @@
 
 from __future__ import annotations
 
+import importlib.util
 import re
+import sys
 from datetime import date, datetime
 from pathlib import Path
 from typing import Callable
@@ -91,3 +93,37 @@ def ask(
 def ask_yes(prompt: str, input_fn: Callable[[str], str]) -> bool:
     """是/否询问：回车=是。"""
     return input_fn(f"{prompt} [Y/n]: ").strip().lower() != "n"
+
+
+def load_report_module(path: Path):
+    """按路径加载报告脚本模块（scripts/ 不是包，沿用 facts.py 先例）。"""
+    spec = importlib.util.spec_from_file_location(f"report_entry_{path.stem}", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"无法加载报告脚本: {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def run_report(report: str, argv: list[str]) -> int:
+    """执行单个报告入口并转发退出码。"""
+    return int(load_report_module(SCRIPT_PATHS[report]).main(argv))
+
+
+def run_chain(
+    steps: list[tuple[str, list[str]]],
+    runner: Callable[[str, list[str]], int],
+) -> int:
+    """顺序执行；流动性日报 exit 3 时中止全链路，其余退出码继续/转发。"""
+    code = 0
+    for key, argv in steps:
+        code = runner(key, argv)
+        if key == "liquidity" and code == 3 and len(steps) > 1:
+            print("流动性日报生成失败（exit 3），中止全链路，不执行 K 线报告。")
+            return 3
+    return code
+
+
+def command_preview(report: str, argv: list[str]) -> str:
+    return f"python scripts/{SCRIPT_PATHS[report].name} " + " ".join(argv)

@@ -86,3 +86,42 @@ def test_ask_yes_defaults_to_yes() -> None:
     assert gr.ask_yes("确认执行?", lambda _p: "") is True
     assert gr.ask_yes("确认执行?", lambda _p: "n") is False
     assert gr.ask_yes("确认执行?", lambda _p: "N") is False
+
+
+def test_run_chain_continues_on_degraded() -> None:
+    calls: list[str] = []
+    codes = {"liquidity": 2, "kline": 0}
+
+    def runner(key: str, argv: list[str]) -> int:
+        calls.append(key)
+        return codes[key]
+
+    assert gr.run_chain([("liquidity", []), ("kline", [])], runner) == 0
+    assert calls == ["liquidity", "kline"]
+
+
+def test_chain_aborts_on_liquidity_failure() -> None:
+    calls: list[str] = []
+
+    def runner(key: str, argv: list[str]) -> int:
+        calls.append(key)
+        return 3
+
+    assert gr.run_chain([("liquidity", []), ("kline", [])], runner) == 3
+    assert calls == ["liquidity"]
+
+
+def test_chain_single_step_forwards_code() -> None:
+    calls: list[str] = []
+
+    def runner(key: str, argv: list[str]) -> int:
+        calls.append(key)
+        return 1
+
+    assert gr.run_chain([("kline", [])], runner) == 1
+    assert calls == ["kline"]
+
+
+def test_command_preview_renders() -> None:
+    text = gr.command_preview("liquidity", ["--date", "2026-11-25"])
+    assert text == "python scripts/daily_liquidity_report.py --date 2026-11-25"
