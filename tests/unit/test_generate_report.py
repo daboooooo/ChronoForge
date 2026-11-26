@@ -1,0 +1,66 @@
+"""统一报告生成入口：参数组装、输入校验、链式执行策略。"""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+_SCRIPT = ROOT / "scripts" / "generate_report.py"
+
+
+def _load():
+    name = "generate_report_test_module"
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, _SCRIPT)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+gr = _load()
+
+
+def test_validate_date_accepts_iso() -> None:
+    assert gr._validate_date("2026-11-26") is None
+
+
+def test_validate_date_rejects_bad_format_and_value() -> None:
+    assert gr._validate_date("2026-1-1") is not None
+    assert gr._validate_date("2026-13-01") is not None
+    assert gr._validate_date("abc") is not None
+
+
+def test_validate_positive_int() -> None:
+    assert gr._validate_int("5") is None
+    assert gr._validate_int("0") is not None
+    assert gr._validate_int("x") is not None
+
+
+def test_validate_symbols_requires_token() -> None:
+    assert gr._validate_symbols("BTCUSDT ETHUSDT") is None
+    assert gr._validate_symbols("   ") is not None
+
+
+def test_build_argv_liquidity_with_date() -> None:
+    assert gr.build_argv("liquidity", {"date": "2026-11-25"}) == [
+        "--date", "2026-11-25"]
+
+
+def test_build_argv_kline_full() -> None:
+    argv = gr.build_argv("kline", {
+        "symbols": "BTCUSDT ETHUSDT", "limit": "30", "source": "ccxt",
+        "replay": True,
+    })
+    assert argv == ["--symbol", "BTCUSDT", "--symbol", "ETHUSDT",
+                    "--limit", "30", "--source", "ccxt", "--replay"]
+
+
+def test_build_argv_kline_omits_unset() -> None:
+    assert gr.build_argv("kline", {
+        "symbols": "", "limit": "", "source": "", "replay": False,
+    }) == []
