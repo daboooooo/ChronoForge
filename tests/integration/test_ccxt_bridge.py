@@ -1013,3 +1013,60 @@ class TestOHLCVRewind:
             r.raw_record_id for r in again
         ]
         conn.close()
+
+
+# ── 市场类型标注（SPOT / FUTURES）────────────────────────────────────────
+
+
+class TestMarketTypeLabeling:
+    """market_id 的市场后缀必须来自真实 market type，而非硬编码 SPOT。"""
+
+    def _normalize(self, market_type: str | None):
+        payload = _load_fixture("fetch_ohlcv/happy.json")
+        raw_meta: dict[str, Any] = {
+            "symbol": "BTC/USDT:USDT",
+            "timeframe": "1h",
+        }
+        if market_type is not None:
+            raw_meta["market_type"] = market_type
+        conn, _ = _create_mock_connector()
+        records = conn.normalize(
+            RawBatch(endpoint="fetchOHLCV", payload=payload, raw_meta=raw_meta)
+        )
+        conn.close()
+        return records
+
+    def test_spot_symbol_uses_spot_suffix(self) -> None:
+        records = self._normalize("spot")
+        assert records
+        assert all(r.market_id == "CCXT-BINANCE:BTCUSDT:USDT:SPOT" for r in records)
+
+    def test_swap_symbol_uses_futures_suffix(self) -> None:
+        records = self._normalize("swap")
+        assert records
+        assert all(r.market_id == "CCXT-BINANCE:BTCUSDT:USDT:FUTURES" for r in records)
+
+    def test_missing_market_type_falls_back_to_spot(self) -> None:
+        """旧 raw（无 market_type）重放时保持原命名，避免历史断档。"""
+        records = self._normalize(None)
+        assert records
+        assert all(r.market_id.endswith(":SPOT") for r in records)
+
+    def test_discover_uses_each_market_type(self) -> None:
+        conn, mock_exchange = _create_mock_connector()
+        mock_exchange.markets = {
+            "BTC/USDT": {"type": "spot", "active": True},
+            "BTC/USDT:USDT": {"type": "swap", "active": True},
+        }
+        by_symbol = {ref["instrument_id"]: ref["market_id"] for ref in conn.discover()}
+        conn.close()
+        assert by_symbol["BTC/USDT"] == "CCXT-BINANCE:BTC/USDT:SPOT"
+        assert by_symbol["BTC/USDT:USDT"] == "CCXT-BINANCE:BTC/USDT:USDT:FUTURES"
+
+    def test_resolve_market_type_prefers_exchange_markets(self) -> None:
+        conn, mock_exchange = _create_mock_connector()
+        mock_exchange.markets = {"BTC/USDT:USDT": {"type": "swap", "active": True}}
+        assert conn._resolve_market_type(
+            "BTC/USDT:USDT", {"market_type": "spot"}
+        ) == "swap"
+        conn.close()

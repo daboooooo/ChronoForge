@@ -267,7 +267,7 @@ def match_datasets(
     if len(pool) > 1:
         low = entity.lower()
         hint = (
-            "futures" if "-fut" in low
+            "futures" if ("-fut" in low or "futures" in low)
             else "spot" if "spot" in low
             else None
         )

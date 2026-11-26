@@ -9,15 +9,17 @@
 时间语义（审计 F-09）：ccxt 统一 ms epoch → us ×1000。
 continuity_model：随底层市场（加密源 ALWAYS_OPEN）。
 
-market_id 格式：CCXT-{EX}:{symbol}:{type}
-示例：CCXT-BINANCE:BTCUSDT:SPOT
+market_id 格式：CCXT-{EX}:{symbol}:{SPOT|FUTURES}
+示例：CCXT-BINANCE:BTCUSDT:SPOT（现货）、CCXT-BINANCE:BTCUSDT:USDT:FUTURES（永续）
+市场后缀由 ccxt market["type"] 决定（spot→SPOT，swap/future→FUTURES），
+不再硬编码 SPOT（此前永续被误标为现货实体）。
 """
 
 from __future__ import annotations
 
 import math
 import os
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -107,6 +109,16 @@ class _Settings:
     okx_api_key: str = ""
     okx_secret: str = ""
     okx_passphrase: str = ""
+
+
+# 市场类型 → canonical 实体后缀（ccxt market["type"]：spot / swap / future）。
+# 未知/缺失按 SPOT 处理：旧 raw（无 market_type）重放时保持原有命名。
+_MARKET_SUFFIX = {"spot": "SPOT", "swap": "FUTURES", "future": "FUTURES"}
+
+
+def _market_suffix(market_type: str | None) -> str:
+    """ccxt 市场类型 → canonical 实体后缀（SPOT / FUTURES）。"""
+    return _MARKET_SUFFIX.get(str(market_type or "").lower(), "SPOT")
 
 
 class CcxtBridgeConnector(DataConnector):
@@ -340,23 +352,25 @@ class CcxtBridgeConnector(DataConnector):
                 return result
 
         # 从市场中筛选常见交易对（按 type 和 active 状态）
-        symbols = []
+        symbols: list[tuple[str, str]] = []
         for symbol, market in (self.exchange.markets or {}).items():
             if not market.get("active", False):
                 continue
             market_type = market.get("type", "spot")
-            if market_type in ("spot", "swap"):
-                symbols.append(symbol)
+            if market_type in ("spot", "swap", "future"):
+                symbols.append((symbol, str(market_type)))
                 if len(symbols) >= 10:
                     break
 
-        # Build market_id format: CCXT-{EX}:{symbol}:{type}
-
-        for symbol in symbols:
+        # Build market_id format: CCXT-{EX}:{symbol}:{SPOT|FUTURES}
+        for symbol, market_type in symbols:
             result.append({
                 "entity_id": symbol.upper(),
                 "instrument_id": symbol.upper(),
-                "market_id": f"CCXT-{self.exchange_id.upper()}:{symbol}:SPOT",
+                "market_id": (
+                    f"CCXT-{self.exchange_id.upper()}:{symbol}:"
+                    f"{_market_suffix(market_type)}"
+                ),
             })
 
         return result
@@ -395,6 +409,7 @@ class CcxtBridgeConnector(DataConnector):
         """
         timeframe = request.params.get("interval", "1m")
         limit = int(request.params.get("limit", 500))
+        market_type = self._resolve_market_type(symbol, request.params)
 
         since = _dt_to_ms(request.start) if request.start else None
         until = _dt_to_ms(request.end) if request.end else None
@@ -447,6 +462,7 @@ class CcxtBridgeConnector(DataConnector):
                     raw_meta={
                         "symbol": symbol,
                         "timeframe": timeframe,
+                        "market_type": market_type,
                         "fetched_since": cursor_ms,
                         "candle_count": len(ohlcv_data),
                     },
@@ -481,6 +497,7 @@ class CcxtBridgeConnector(DataConnector):
                     raw_meta={
                         "symbol": symbol,
                         "timeframe": timeframe,
+                        "market_type": market_type,
                         "candle_count": len(filtered),
                     },
                 )
@@ -501,6 +518,7 @@ class CcxtBridgeConnector(DataConnector):
                     raw_meta={
                         "symbol": symbol,
                         "timeframe": timeframe,
+                        "market_type": market_type,
                         "candle_count": len(ohlcv_data),
                     },
                 )
@@ -522,6 +540,9 @@ class CcxtBridgeConnector(DataConnector):
         """
         limit = int(request.params.get("limit", 100))
         order = str(request.params.get("order", "asc")).lower()
+        market_type = self._resolve_market_type(
+            request.params.get("symbol", ""), request.params
+        )
         if order not in ("asc", "desc"):
             raise ProviderError(
                 f"ccxt_bridge: invalid trades order {order!r}: "
@@ -593,6 +614,7 @@ class CcxtBridgeConnector(DataConnector):
                     payload=page,
                     raw_meta={
                         "symbol": symbol,
+                        "market_type": market_type,
                         "trade_count": len(page),
                         "order": order,
                     },
@@ -675,6 +697,9 @@ class CcxtBridgeConnector(DataConnector):
                 payload=ticker_data,
                 raw_meta={
                     "symbol": symbol,
+                    "market_type": self._resolve_market_type(
+                        symbol, request.params
+                    ),
                 },
             )
 
@@ -693,9 +718,13 @@ class CcxtBridgeConnector(DataConnector):
                     raw.payload, raw.raw_meta
                 )  # type: ignore[return-value]
             case "fetchTrades":
-                return self._normalize_trades(raw.payload)  # type: ignore[return-value]
+                return self._normalize_trades(
+                    raw.payload, raw.raw_meta
+                )  # type: ignore[return-value]
             case "fetchTicker":
-                return self._normalize_ticker(raw.payload)  # type: ignore[return-value]
+                return self._normalize_ticker(
+                    raw.payload, raw.raw_meta
+                )  # type: ignore[return-value]
             case _:
                 raise ValueError(f"ccxt_bridge: unknown endpoint: {raw.endpoint}")
 
@@ -790,15 +819,17 @@ class CcxtBridgeConnector(DataConnector):
                 continue
 
             ex_upper = self.exchange_id.upper()
+            suffix = _market_suffix((raw_meta or {}).get("market_type"))
             if symbol:
                 # ccxt 原生符号含 "/"（BTC/USDT），会破坏 canonical 的
                 # entity={market_id} 单路径段分区约定；与项目跨源命名
-                # （BINANCE:BTCUSDT:SPOT）对齐，统一去掉斜杠
+                # （BINANCE:BTCUSDT:SPOT）对齐，统一去掉斜杠。
+                # 市场后缀由真实 market["type"] 决定（spot→SPOT，swap→FUTURES）。
                 market_id = (
-                    f"CCXT-{ex_upper}:{symbol.replace('/', '')}:SPOT"
+                    f"CCXT-{ex_upper}:{symbol.replace('/', '')}:{suffix}"
                 )
             else:
-                market_id = f"CCXT-{ex_upper}:UNKNOWN:SPOT"
+                market_id = f"CCXT-{ex_upper}:UNKNOWN:{suffix}"
 
             record = OHLCV(
                 schema_version="1.0",
@@ -824,7 +855,11 @@ class CcxtBridgeConnector(DataConnector):
 
         return records
 
-    def _normalize_trades(self, payload: list[dict[str, Any]]) -> list[TRADE]:
+    def _normalize_trades(
+        self,
+        payload: list[dict[str, Any]],
+        raw_meta: dict[str, Any] | None = None,
+    ) -> list[TRADE]:
         """Normalize fetchTrades payload to TRADE records。
 
         ccxt fetchTrades 返回格式（每个 trade dict）：
@@ -870,9 +905,10 @@ class CcxtBridgeConnector(DataConnector):
                 ).replace(tzinfo=None)
 
                 symbol = trade.get("symbol", "")
+                suffix = _market_suffix((raw_meta or {}).get("market_type"))
                 market_id = (
                     f"CCXT-{self.exchange_id.upper()}:"
-                    f"{symbol.replace('/', '')}:SPOT"
+                    f"{symbol.replace('/', '')}:{suffix}"
                     if symbol
                     else ""
                 )
@@ -900,14 +936,19 @@ class CcxtBridgeConnector(DataConnector):
 
         return records
 
-    def _normalize_ticker(self, payload: dict[str, Any]) -> list[TICKER]:
+    def _normalize_ticker(
+        self,
+        payload: dict[str, Any],
+        raw_meta: dict[str, Any] | None = None,
+    ) -> list[TICKER]:
         """Normalize fetchTicker payload to TICKER record。"""
         try:
             now = datetime.now(UTC).replace(tzinfo=None)
             symbol = payload.get("symbol", "")
+            suffix = _market_suffix((raw_meta or {}).get("market_type"))
             market_id = (
                 f"CCXT-{self.exchange_id.upper()}:"
-                f"{symbol.replace('/', '')}:SPOT"
+                f"{symbol.replace('/', '')}:{suffix}"
                 if symbol
                 else ""
             )
@@ -964,6 +1005,29 @@ class CcxtBridgeConnector(DataConnector):
         if isinstance(first, dict):
             return first.get("symbol", "") or ""
         return ""
+
+    def _resolve_market_type(
+        self, symbol: str, params: Mapping[str, Any] | None = None
+    ) -> str:
+        """解析 symbol 的市场类型（spot / swap / future）。
+
+        优先级：交易所市场字典 → `market()`（别名/懒加载）→ dataset params
+        （replay 场景）→ spot。市场字典来自 fetch 前的 load_markets，是
+        权威来源；params 仅作离线兜底。
+        """
+        markets = getattr(self.exchange, "markets", None) or {}
+        market = markets.get(symbol) if isinstance(markets, dict) else None
+        if isinstance(market, dict) and market.get("type"):
+            return str(market["type"])
+        try:
+            resolved = self.exchange.market(symbol)
+        except Exception:  # 市场未加载/不存在：交给 params/缺省兜底
+            resolved = None
+        if isinstance(resolved, dict) and resolved.get("type"):
+            return str(resolved["type"])
+        if params and params.get("market_type"):
+            return str(params["market_type"])
+        return "spot"
 
     def validate(self, records: list[BaseRecord]) -> QualityReport:
         """验证记录（D04 §1，委托 quality.rules）。

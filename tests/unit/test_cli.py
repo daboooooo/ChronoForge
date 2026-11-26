@@ -498,8 +498,8 @@ class TestDatasetSetEnabled:
 class TestDisabledDatasetDefaults:
     """DEFAULT_DISABLED_DATASETS：重建库/重新注册后仍默认停用。"""
 
-    DISABLED_ID = "CCXT:XTESTAUSDT:OHLCV:1d"
-    NORMAL_ID = "CCXT:BTCUSDT:OHLCV:1d"
+    DISABLED_ID = "CCXT:XTESTAUSDT:SPOT:OHLCV:1d"
+    NORMAL_ID = "CCXT:BTCUSDT:SPOT:OHLCV:1d"
 
     @staticmethod
     def _register(meta: MetaStore, dataset_id: str) -> None:

@@ -34,7 +34,7 @@ __all__ = [
 DEFAULT_DISABLED_DATASETS: frozenset[str] = frozenset(
     {
         # OKX 已下架 XTESTA/USDT（2026-08），fetchOHLCV 每轮失败
-        "CCXT:XTESTAUSDT:OHLCV:1d",
+        "CCXT:XTESTAUSDT:SPOT:OHLCV:1d",
     }
 )
 

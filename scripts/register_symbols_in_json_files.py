@@ -79,23 +79,34 @@ def build_fred_spec(key: str, entry: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def make_ccxt_ohlcv_spec(exchange_id: str) -> Callable[[str, dict[str, Any]], dict[str, Any]]:
+def make_ccxt_ohlcv_spec(
+    exchange_id: str, market_type: str = "spot"
+) -> Callable[[str, dict[str, Any]], dict[str, Any]]:
     """生成 ccxt 交易对/代币化股票清单的 spec 构造函数。
 
-    ticker 为 ccxt unified symbol（BTC/USDT、XAAPL/USDT）；dataset_id/entity_id
-    用紧凑大写（BTCUSDT），params.symbol 保留原生格式（OKX 要求 BASE/QUOTE）。
+    ticker 为 ccxt unified symbol（BTC/USDT、BTC/USDT:USDT）；dataset_id 用
+    紧凑大写并在**市场类型段**区分现货/合约（CCXT:BTCUSDT:SPOT:OHLCV:1d /
+    CCXT:BTCUSDT:USDT:FUTURES:OHLCV:1d），params 保留原生 symbol 与
+    market_type 供连接器/重放使用。
     """
+    market = "SPOT" if market_type == "spot" else "FUTURES"
+
     def build(key: str, entry: dict[str, Any]) -> dict[str, Any]:
         ticker = entry["ticker"]
         compact = ticker.replace("/", "").upper()
         return {
-            "dataset_id": f"CCXT:{compact}:OHLCV:1d",
+            "dataset_id": f"CCXT:{compact}:{market}:OHLCV:1d",
             "source_id": "ccxt",
             "canonical_type": "OHLCV",
             "entity_id": compact,
-            "params": {"symbol": ticker, "interval": "1d", "exchange": exchange_id},
+            "params": {
+                "symbol": ticker,
+                "interval": "1d",
+                "exchange": exchange_id,
+                "market_type": market_type,
+            },
             "frequency": "1d",
-            "desc": entry.get("desc", key),
+            "desc": f"{entry.get('desc', key)} · {market_type}",
         }
     return build
 
@@ -106,9 +117,9 @@ _STATIC_FILES: dict[str, tuple[str, Callable[[str, dict[str, Any]], dict[str, An
     "z_manual_fred_symbols.json": ("fred", build_fred_spec),
 }
 
-# {exchange}_xstocks.json / {exchange}_{spot|futures}_symbols.json 模式
+# {exchange}_stocks.json / {exchange}_{spot|futures}_symbols.json 模式
 _EXCHANGE_PATTERN = re.compile(
-    r"^(?P<exchange>[a-z0-9]+?)_(?:stocks\.json|(?:spot|futures)_symbols\.json)$"
+    r"^(?P<exchange>[a-z0-9]+?)_(?:stocks|(?P<market>spot|futures)_symbols)\.json$"
 )
 
 
@@ -117,6 +128,8 @@ def discover_manifests(
 ) -> dict[str, tuple[str, Callable[[str, dict[str, Any]], dict[str, Any]]]]:
     """扫描目录自主发现清单文件，返回 {文件名: (source_id, spec 构造函数)}。
 
+    代币化股票（*_stocks.json）按现货注册；{exchange}_{spot|futures}_symbols
+    按文件名市场类型注册（futures → FUTURES，避免与现货同符号混淆）。
     未识别的 *.json 打印警告后跳过（避免静默遗漏）。
     """
     manifests: dict[str, tuple[str, Callable[[str, dict[str, Any]], dict[str, Any]]]] = {}
@@ -127,7 +140,11 @@ def discover_manifests(
             continue
         m = _EXCHANGE_PATTERN.match(name)
         if m:
-            manifests[name] = ("ccxt", make_ccxt_ohlcv_spec(m.group("exchange")))
+            market_type = m.group("market") or "spot"
+            manifests[name] = (
+                "ccxt",
+                make_ccxt_ohlcv_spec(m.group("exchange"), market_type),
+            )
         else:
             print(f"警告: 未识别的清单文件，跳过 {name}", file=sys.stderr)
     return manifests
@@ -162,10 +179,11 @@ def register_all(
     verbose: bool,
 ) -> int:
     """注册全部清单，返回退出码（0 成功 / 1 有失败）。"""
-    meta = None
+    # dry-run 也打开 registry（只读）：否则无法报告「已存在/冲突」，
+    # 迁移后核对新 ID 是否与清单一致时会全被当成新增。
+    settings = Settings.load()
+    meta = open_meta(settings)
     if not dry_run:
-        settings = Settings.load()
-        meta = open_meta(settings)
         n = bootstrap_defaults(meta)
         if verbose:
             print(f"bootstrap_defaults: {n} 个数据源（幂等）")
@@ -188,7 +206,7 @@ def register_all(
 
         stat = stats[file_name] = {
             "source_id": source_id, "total": 0,
-            "added": 0, "existed": 0, "failed": 0, "failures": [],
+            "added": 0, "existed": 0, "conflicts": 0, "failed": 0, "failures": [],
         }
         print(f"\n{'=' * 60}\n{file_name} (source={source_id}): {len(entries)} 个符号\n{'=' * 60}")
 
@@ -201,10 +219,36 @@ def register_all(
                 # 校验 dataset_id 可被窗口配置解析（否则 backfill 阶段才炸）
                 _get_config(ds_id)
 
-                if meta is not None and get_dataset(meta, ds_id) is not None:
-                    stat["existed"] += 1
-                    if verbose:
-                        print(f"  [SKIP] {ds_id}（已注册）")
+                existing = get_dataset(meta, ds_id) if meta is not None else None
+                if existing is not None:
+                    existing_params: dict[str, Any] = {}
+                    try:
+                        existing_params = json.loads(
+                            str(existing.get("params_json") or "{}")
+                        )
+                    except json.JSONDecodeError:
+                        existing_params = {}
+                    same_identity = (
+                        str(existing_params.get("exchange") or "")
+                        == str(spec["params"].get("exchange") or "")
+                        and str(existing_params.get("market_type") or "spot")
+                        == str(spec["params"].get("market_type") or "spot")
+                    )
+                    if same_identity:
+                        stat["existed"] += 1
+                        if verbose:
+                            print(f"  [SKIP] {ds_id}（已注册）")
+                    else:
+                        stat["conflicts"] += 1
+                        print(
+                            f"  [CONFLICT] {ds_id}: 已注册 "
+                            f"exchange={existing_params.get('exchange')!r} "
+                            f"market_type={existing_params.get('market_type') or 'spot'!r}，"
+                            f"清单为 exchange={spec['params'].get('exchange')!r} "
+                            f"market_type={spec['params'].get('market_type')!r}；"
+                            "保持已注册行不变",
+                            file=sys.stderr,
+                        )
                     continue
 
                 if dry_run:
@@ -233,12 +277,13 @@ def register_all(
 
     # 汇总统计
     print(f"\n{'=' * 60}\n汇总统计\n{'=' * 60}")
-    grand = {"total": 0, "added": 0, "existed": 0, "failed": 0}
+    grand = {"total": 0, "added": 0, "existed": 0, "conflicts": 0, "failed": 0}
     for file_name, s in stats.items():
         print(
             f"  {file_name:<22} (source={s['source_id']:<6})"
             f" 共 {s['total']:>3} 条 | 新增 {s['added']:<3}"
-            f" 已存在 {s['existed']:<3} 失败 {s['failed']:<3}"
+            f" 已存在 {s['existed']:<3} 冲突 {s['conflicts']:<3}"
+            f" 失败 {s['failed']:<3}"
         )
         for k in grand:
             grand[k] += s[k]
@@ -246,7 +291,7 @@ def register_all(
     print(
         f"  {'总计':<24}          共 {grand['total']:>3} 条"
         f" | 新增 {grand['added']:<3} 已存在 {grand['existed']:<3}"
-        f" 失败 {grand['failed']:<3}"
+        f" 冲突 {grand['conflicts']:<3} 失败 {grand['failed']:<3}"
     )
 
     for s in stats.values():
