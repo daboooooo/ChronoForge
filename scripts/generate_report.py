@@ -26,6 +26,7 @@ SCRIPT_PATHS: dict[str, Path] = {
     "liquidity": ROOT / "scripts" / "daily_liquidity_report.py",
     "kline": ROOT / "scripts" / "kline_analysis_report.py",
     "fdam": ROOT / "scripts" / "generate_fdam_html.py",
+    "fdam_card": ROOT / "scripts" / "fdam_attention.py",
 }
 
 _ET = ZoneInfo("America/New_York")
@@ -168,6 +169,7 @@ REPORT_PARAMS: dict[str, list[ParamSpec]] = {
     "liquidity": LIQUIDITY_PARAMS,
     "kline": KLINE_PARAMS,
     "fdam": [],  # 固定 MD→HTML 再生成，无参数
+    "fdam_card": [],  # 全流程计算（回归/回测/渲染），无参数
 }
 
 MENU_ITEMS: list[tuple[str, str]] = [
@@ -175,6 +177,7 @@ MENU_ITEMS: list[tuple[str, str]] = [
     ("liquidity", "每日流动性简报"),
     ("kline", "K线技术指标与形态分析报告"),
     ("fdam", "FDAM 政策关注度模型 HTML 再生成"),
+    ("fdam_card", "FDAM 关注度计算卡（回归+回测，依赖最新数据批次，耗时数分钟）"),
 ]
 
 

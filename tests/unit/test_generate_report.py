@@ -166,8 +166,33 @@ def test_menu_items_include_fdam() -> None:
     assert gr.SCRIPT_PATHS["fdam"].exists()
 
 
+def test_menu_items_include_fdam_card() -> None:
+    keys = [key for key, _label in gr.MENU_ITEMS]
+    assert "fdam_card" in keys and "fdam_card" not in ("all",)
+    assert "fdam_card" in gr.SCRIPT_PATHS
+    assert gr.SCRIPT_PATHS["fdam_card"].exists()
+
+
+def test_fdam_card_not_in_all_chain() -> None:
+    """fdam/fdam_card 是独立报告，不得混入全链路决策链。"""
+    steps = gr.selection_to_chain_steps("all", {
+        "liquidity": {}, "kline": {},
+    })
+    assert [r for r, _argv in steps] == ["liquidity", "kline"]
+
+
 def test_build_argv_fdam_no_params() -> None:
     assert gr.build_argv("fdam", {}) == []
+
+
+def test_build_argv_fdam_card_no_params() -> None:
+    assert gr.build_argv("fdam_card", {}) == []
+
+
+def test_collect_answers_fdam_card_no_params() -> None:
+    def _fail(_prompt: str) -> str:
+        raise AssertionError("fdam_card 无参数，不应询问")
+    assert gr.collect_answers("fdam_card", _fail) == {}
 
 
 def test_collect_answers_fdam_no_params() -> None:
