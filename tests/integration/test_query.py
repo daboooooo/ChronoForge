@@ -37,6 +37,7 @@ T1 = BASE_TIME - timedelta(hours=1)   # v1 release/revision 时刻
 T2 = BASE_TIME + timedelta(hours=1)   # v2 release/revision 时刻
 
 DATASET_NUMBER = "FRED:MACRO"          # revision_supported=1
+DATASET_NUMBER_2 = "FRED:MACRO2"       # query_batch 第二实体（同 NUMBER 视图）
 DATASET_OHLCV = "BINANCE:BTCUSDT:OHLCV"  # revision_supported=0
 DATASET_NO_DATA = "EMPTY:DOC"          # 已登记但无 parquet（视图未注册）
 
@@ -199,10 +200,15 @@ def _make_env(tmp_stores: Any) -> QueryEnv:
         canonical_type="OHLCV", revision_supported=False,
     )
     _register_dataset(
+        meta, dataset_id=DATASET_NUMBER_2, source_id="FRED",
+        canonical_type="NUMBER", revision_supported=True,
+    )
+    _register_dataset(
         meta, dataset_id=DATASET_NO_DATA, source_id="FRED",
         canonical_type="DOCUMENT", revision_supported=False,
     )
     _record_success_run(meta, DATASET_NUMBER, "FRED")
+    _record_success_run(meta, DATASET_NUMBER_2, "FRED")
 
     _write_parquet(tmp_stores.data_dir, CanonicalType.NUMBER, _number_records())
     _write_parquet(tmp_stores.data_dir, CanonicalType.OHLCV, _ohlcv_records())
@@ -579,3 +585,59 @@ class TestLazyView:
         env = _make_env(tmp_stores)
         result = env.service.query(DATASET_NO_DATA, filters={"any_col": 1})
         assert result.row_count == 0
+
+
+# ── 批量查询（query_batch）：一次 SQL 拉同视图多 dataset ────────────────
+
+
+class TestQueryBatch:
+
+    def test_batch_splits_by_entity_and_reuses_asof(self, tmp_stores) -> None:
+        env = _make_env(tmp_stores)
+        out = env.service.query_batch(
+            [(DATASET_NUMBER, "FRED:GDP"), (DATASET_NUMBER_2, "FRED:UNRATE")],
+            columns=["source_id", "value"],
+            asof=T2,
+            entity_column="source_id",
+        )
+        # GDP：BASE 取最新 revision(200)，BASE+1 为 300 → 2 行
+        assert out[DATASET_NUMBER].row_count == 2
+        assert out[DATASET_NUMBER].frame["value"].to_list() == [200.0, 300.0]
+        assert out[DATASET_NUMBER_2].row_count == 1
+        assert out[DATASET_NUMBER_2].frame["value"].to_list() == [9.0]
+        assert out[DATASET_NUMBER].truncated is False
+
+    def test_batch_rejects_cross_view(self, tmp_stores) -> None:
+        env = _make_env(tmp_stores)
+        with pytest.raises(ValueError, match="同一视图"):
+            env.service.query_batch(
+                [(DATASET_NUMBER, "FRED:GDP"), (DATASET_OHLCV, "btcusdt")],
+                entity_column="source_id",
+            )
+
+    def test_batch_rejects_duplicate_entity(self, tmp_stores) -> None:
+        env = _make_env(tmp_stores)
+        with pytest.raises(ValueError, match="entity 重复"):
+            env.service.query_batch(
+                [(DATASET_NUMBER, "FRED:GDP"), (DATASET_NUMBER_2, "FRED:GDP")],
+                entity_column="source_id",
+            )
+
+    def test_batch_rejects_unknown_column(self, tmp_stores) -> None:
+        env = _make_env(tmp_stores)
+        with pytest.raises(ValueError, match="Unknown column"):
+            env.service.query_batch(
+                [(DATASET_NUMBER, "FRED:GDP")],
+                columns=["evil_col"],
+                entity_column="source_id",
+            )
+
+    def test_batch_over_max_rows_raises_instead_of_truncating(self, tmp_stores) -> None:
+        env = _make_env(tmp_stores)
+        svc = DuckDBQueryService(
+            env.con, DatasetRegistry(env.meta.connection), max_rows=1
+        )
+        with pytest.raises(ValueError, match="max_rows"):
+            svc.query_batch(
+                [(DATASET_NUMBER, "FRED:GDP")], entity_column="source_id"
+            )

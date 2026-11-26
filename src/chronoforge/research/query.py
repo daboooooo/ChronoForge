@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import sqlite3
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -147,6 +147,9 @@ class DuckDBQueryService:
         self.con = con
         self.registry = registry
         self._max_rows = max_rows
+        # 视图列缓存：DESCRIBE 会重新绑定 read_parquet 全量 glob（NUMBER 视图
+        # 约 3 万文件、单次约 2s）；列集合在只读连接生命周期内不变，缓存安全。
+        self._view_columns: dict[str, set[str]] = {}
 
     def query(
         self,
@@ -239,15 +242,158 @@ class DuckDBQueryService:
             frame = frame.head(effective_limit)
 
         elapsed_ms = int((time.monotonic() - start_ts) * 1000)
+        dataset_version, schema_version = self._version_pair(entry.dataset_id)
         return QueryResult(
             frame=frame,
             dataset_id=entry.dataset_id,
-            dataset_version=self._get_dataset_version(entry.dataset_id),
-            schema_version=self._get_schema_version(entry.dataset_id),
+            dataset_version=dataset_version,
+            schema_version=schema_version,
             row_count=frame.height,
             elapsed_ms=elapsed_ms,
             truncated=truncated,
         )
+
+    def query_batch(
+        self,
+        requests: Sequence[tuple[str, Any]],
+        columns: list[str] | None = None,
+        start: datetime | None = None,
+        end: datetime | None = None,
+        asof: datetime | None = None,
+        entity_column: str = "entity",
+    ) -> dict[str, QueryResult]:
+        """一次 SQL 拉取同一 canonical 视图下多个 dataset（entity 等值过滤）。
+
+        动机：日报需要对同一视图发起数十次单 entity 查询，每次视图绑定
+        （read_parquet 全量 glob）都有秒级固定开销；合并为一条
+        ``entity IN (...)`` 查询后总耗时从 O(N×绑定) 降为 O(绑定)。
+
+        Args:
+            requests: (dataset_id, entity 值) 序列；entity 值必须两两不同。
+            columns: 投影列（白名单校验）；None = 全列。
+            start/end: 主时间列范围（对整批生效）。
+            asof: 点时语义（仅 revision_supported 类型）。
+            entity_column: entity 过滤列（缺省 "entity"）。
+
+        Returns:
+            dataset_id → QueryResult（frame 为整批结果按 entity 切分的子集）。
+
+        Raises:
+            ValueError: dataset 不存在、跨视图混批、entity 重复、列不在白名单，
+                或整批结果超过 max_rows（批量截断会静默丢实体，故显式报错）。
+        """
+        if not requests:
+            return {}
+        start_ts = time.monotonic()
+
+        entries: list[DatasetEntry] = []
+        view_name = ""
+        for dataset_id, _entity in requests:
+            entry = self.registry.get(dataset_id)
+            if entry is None:
+                raise ValueError(f"Dataset not found: {dataset_id}")
+            name = entry.canonical_type.value.lower()
+            if entry.revision_supported:
+                name = f"{name}_asof"
+            if view_name and name != view_name:
+                raise ValueError(
+                    f"query_batch 只支持同一视图：{view_name} vs {name}"
+                )
+            view_name = name
+            entries.append(entry)
+
+        entity_by_dataset: dict[str, Any] = {}
+        seen: dict[Any, str] = {}
+        for (dataset_id, entity), _entry in zip(requests, entries, strict=True):
+            if entity is None:
+                raise ValueError(f"entity 不能为空: {dataset_id}")
+            if entity in seen:
+                raise ValueError(
+                    f"entity 重复（{entity!r}）：{seen[entity]} 与 {dataset_id}"
+                )
+            seen[entity] = dataset_id
+            entity_by_dataset[dataset_id] = entity
+
+        entry0 = entries[0]
+        time_col = self._resolve_time_column(entry0.canonical_type)
+        if entry0.revision_supported:
+            asof_value = (
+                _naive_utc(asof) if asof is not None
+                else datetime.now(UTC).replace(tzinfo=None)
+            )
+            self.con.execute(f'SET VARIABLE "asof" = \'{asof_value.isoformat()}\'')
+
+        view_columns = self._get_view_columns(view_name)
+
+        def _elapsed_ms() -> int:
+            return int((time.monotonic() - start_ts) * 1000)
+
+        if view_columns is None:
+            empty: dict[str, QueryResult] = {}
+            for dataset_id in entity_by_dataset:
+                dataset_version, schema_version = self._version_pair(dataset_id)
+                empty[dataset_id] = QueryResult(
+                    frame=pl.DataFrame(),
+                    dataset_id=dataset_id,
+                    dataset_version=dataset_version,
+                    schema_version=schema_version,
+                    row_count=0,
+                    elapsed_ms=_elapsed_ms(),
+                )
+            return empty
+        if entity_column not in view_columns:
+            raise ValueError(f"Unknown column: {entity_column}")
+        if columns:
+            unknown = [c for c in columns if c not in view_columns]
+            if unknown:
+                raise ValueError(f"Unknown column(s): {unknown}")
+
+        projection = ", ".join(f'"{c}"' for c in columns) if columns else "*"
+        if columns and entity_column not in columns:
+            projection += f', "{entity_column}"'
+        entity_values = list(entity_by_dataset.values())
+        placeholders = ", ".join("?" for _ in entity_values)
+        sql = (
+            f'SELECT {projection} FROM "{view_name}" '
+            f'WHERE "{entity_column}" IN ({placeholders})'
+        )
+        params: list[Any] = list(entity_values)
+        if start is not None:
+            sql += f' AND "{time_col}" >= ?'
+            params.append(_naive_utc(start))
+        if end is not None:
+            sql += f' AND "{time_col}" < ?'
+            params.append(_naive_utc(end))
+        order_cols = [time_col]
+        order_cols += [
+            c for c in natural_key(entry0.canonical_type)
+            if c != time_col and c in view_columns
+        ]
+        sql += " ORDER BY " + ", ".join(f'"{c}" ASC' for c in order_cols)
+        sql += " LIMIT ?"
+        params.append(self._max_rows + 1)
+
+        frame = self.con.execute(sql, params).pl()
+        if frame.height > self._max_rows:
+            raise ValueError(
+                f"query_batch 结果超过 max_rows={self._max_rows}；"
+                "请缩小 start 范围或分批查询（批量截断会静默丢实体）"
+            )
+
+        elapsed_ms = _elapsed_ms()
+        out: dict[str, QueryResult] = {}
+        for dataset_id, entity in entity_by_dataset.items():
+            sub = frame.filter(pl.col(entity_column) == entity)
+            dataset_version, schema_version = self._version_pair(dataset_id)
+            out[dataset_id] = QueryResult(
+                frame=sub,
+                dataset_id=dataset_id,
+                dataset_version=dataset_version,
+                schema_version=schema_version,
+                row_count=sub.height,
+                elapsed_ms=elapsed_ms,
+            )
+        return out
 
     # ── 规则 2：时间列选择 ────────────────────────────────────────────
 
@@ -265,12 +411,28 @@ class DuckDBQueryService:
 
         列名来自 DuckDB catalog（非用户输入），这是防注入的第一道防线：
         白名单之外的任何列名在规则 4 即被 ValueError 拒绝。
+
+        走 `duckdb_columns()` 目录表而非 `DESCRIBE`：后者每次都会重新绑定
+        read_parquet 全量 glob（NUMBER 视图约 3 万文件、单次约 2s），
+        目录查询约 6ms；成功结果按视图名缓存（只读连接内列集合不变）。
         """
+        cached = self._view_columns.get(view_name)
+        if cached is not None:
+            return cached
         try:
-            rows = self.con.execute(f'DESCRIBE "{view_name}"').fetchall()
+            rows = self.con.execute(
+                "SELECT column_name FROM duckdb_columns() "
+                "WHERE table_name = ? AND schema_name = 'main' "
+                "AND database_name = current_database()",
+                [view_name],
+            ).fetchall()
         except duckdb.Error:
             return None
-        return {str(r[0]) for r in rows}
+        if not rows:
+            return None
+        columns = {str(r[0]) for r in rows}
+        self._view_columns[view_name] = columns
+        return columns
 
     # ── 规则 5+6：SQL 构建（单条） ────────────────────────────────────
 
@@ -321,27 +483,32 @@ class DuckDBQueryService:
 
     # ── 规则 5：恒附加元信息 ──────────────────────────────────────────
 
-    def _get_dataset_version(self, dataset_id: str) -> str:
-        """最近一次 SUCCESS run 的 code_version+schema_version 复合（D07 §1）。"""
+    def _version_pair(self, dataset_id: str) -> tuple[str, str]:
+        """一次查 run_log 得到 (dataset_version, schema_version)（原两次重复查询）。"""
         info = self.registry.version_info(dataset_id)
         if info is None:
-            return ""
-        return f"{info.code_version}+{info.schema_version}"
+            return "", "1.0"
+        return (
+            f"{info.code_version}+{info.schema_version}",
+            info.schema_version or "1.0",
+        )
+
+    def _get_dataset_version(self, dataset_id: str) -> str:
+        """最近一次 SUCCESS run 的 code_version+schema_version 复合（D07 §1）。"""
+        return self._version_pair(dataset_id)[0]
 
     def _get_schema_version(self, dataset_id: str) -> str:
         """canonical schema 版本：最近 SUCCESS run 的 schema_version，缺省 "1.0"（D02 §1）。"""
-        info = self.registry.version_info(dataset_id)
-        if info is None or not info.schema_version:
-            return "1.0"
-        return info.schema_version
+        return self._version_pair(dataset_id)[1]
 
     def _empty_result(self, entry: DatasetEntry, start_ts: float) -> QueryResult:
         """视图未注册（数据未写入）时的空结果（元信息仍恒附加）。"""
+        dataset_version, schema_version = self._version_pair(entry.dataset_id)
         return QueryResult(
             frame=pl.DataFrame(),
             dataset_id=entry.dataset_id,
-            dataset_version=self._get_dataset_version(entry.dataset_id),
-            schema_version=self._get_schema_version(entry.dataset_id),
+            dataset_version=dataset_version,
+            schema_version=schema_version,
             row_count=0,
             elapsed_ms=int((time.monotonic() - start_ts) * 1000),
         )
