@@ -2,7 +2,7 @@
 """Generate a self-contained styled HTML page from the FDAM strategy markdown.
 
 Source : docs/strategy/FDAM 美联储双目标政策关注度模型.md
-Output : docs/strategy/FDAM 美联储双目标政策关注度模型.html
+Output : reports/fdam/FDAM 美联储双目标政策关注度模型.html
 
 Usage:
     python3 scripts/generate_fdam_html.py
@@ -19,7 +19,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MD_PATH = ROOT / "docs" / "strategy" / "FDAM 美联储双目标政策关注度模型.md"
-OUT_PATH = ROOT / "docs" / "strategy" / "FDAM 美联储双目标政策关注度模型.html"
+# 输出统一到 reports/（可再生产物不入库，与其他报告口径一致）
+OUT_DIR = ROOT / "reports" / "fdam"
+OUT_PATH = OUT_DIR / "FDAM 美联储双目标政策关注度模型.html"
 
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
 UL_ITEM_RE = re.compile(r"^\s*[-*]\s+(.*)$")
@@ -415,8 +417,9 @@ def main() -> None:
         .replace("__GENERATED__", generated)
     )
 
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
     OUT_PATH.write_text(page, encoding="utf-8")
-    print(f"OK  {MD_PATH.name} -> {OUT_PATH.name}  ({len(page):,} bytes, {len(toc)} TOC entries)")
+    print(f"OK  {MD_PATH.name} -> {OUT_PATH}  ({len(page):,} bytes, {len(toc)} TOC entries)")
 
 
 if __name__ == "__main__":

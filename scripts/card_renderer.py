@@ -2,10 +2,10 @@
 """FDAM 卡片渲染器 —— JSON → HTML → PNG 三阶段流水线。
 
 用法:
-    python3 scripts/card_renderer.py output/fdam_card_YYYYMMDD.json
+    python3 scripts/card_renderer.py reports/fdam/fdam_card_YYYYMMDD.json
 
 输入:  JSON payload (由 fdam_attention.py 的 build_card_payload 生成)
-输出:  output/fdam_card_YYYYMMDD.html  +  output/fdam_card_YYYYMMDD.png (1200×1500 4:5)
+输出:  reports/fdam/fdam_card_YYYYMMDD.html  +  reports/fdam/fdam_card_YYYYMMDD.png (1200×1500 4:5)
 """
 from __future__ import annotations
 
@@ -17,8 +17,9 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
-OUTPUT_DIR = ROOT / "output"
-OUTPUT_DIR.mkdir(exist_ok=True)
+# 输出统一到 reports/fdam/（可再生产物不入库，与其他报告口径一致）
+OUTPUT_DIR = ROOT / "reports" / "fdam"
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 CARD_W, CARD_H = 1200, 1500
 

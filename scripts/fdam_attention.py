@@ -1158,8 +1158,9 @@ def build_card_payload(macro: pd.DataFrame, results: dict,
     """
     import json as _json
 
-    OUTPUT_DIR = Path(__file__).resolve().parent.parent / "output"
-    OUTPUT_DIR.mkdir(exist_ok=True)
+    # 输出统一到 reports/fdam/（可再生产物不入库，与其他报告口径一致）
+    OUTPUT_DIR = Path(__file__).resolve().parent.parent / "reports" / "fdam"
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     today = datetime.now().strftime("%Y%m%d")
     json_path = OUTPUT_DIR / f"fdam_card_{today}.json"
 
