@@ -121,6 +121,19 @@ NYSE_HOLIDAYS_2027 = [
     date(2027, 9, 6),    # Labor Day
     date(2027, 11, 25),  # Thanksgiving
     date(2027, 12, 24),  # Christmas observed
+    date(2027, 12, 31),  # New Year's Day 2028 observed（2028/1/1 周六）
+]
+
+NYSE_HOLIDAYS_2028 = [
+    date(2028, 1, 17),   # MLK
+    date(2028, 2, 21),   # Presidents' Day
+    date(2028, 4, 14),   # Good Friday
+    date(2028, 5, 29),   # Memorial Day
+    date(2028, 6, 19),   # Juneteenth
+    date(2028, 7, 4),    # Independence Day
+    date(2028, 9, 4),    # Labor Day
+    date(2028, 11, 23),  # Thanksgiving
+    date(2028, 12, 25),  # Christmas
 ]
 
 NYSE_EARLY_CLOSINGS = [
@@ -137,6 +150,8 @@ NYSE_EARLY_CLOSINGS = [
     date(2026, 11, 27),
     date(2026, 12, 24),
     date(2027, 11, 26),
+    date(2028, 7, 3),
+    date(2028, 11, 24),
 ]
 
 
@@ -190,6 +205,11 @@ class TestIsTradingDay:
         """2027 实际假日 → 非交易日（M9：跨年份不再失效）。"""
         assert is_trading_day(d) is False, f"Expected holiday {d} to be non-trading"
 
+    @pytest.mark.parametrize("d", NYSE_HOLIDAYS_2028)
+    def test_us_holidays_2028_non_trading(self, d: date):
+        """2028 实际假日 → 非交易日（覆盖至 2028，避免跨年 ConfigError）。"""
+        assert is_trading_day(d) is False, f"Expected holiday {d} to be non-trading"
+
     @pytest.mark.parametrize("d", NYSE_EARLY_CLOSINGS)
     def test_early_closings_are_trading_days(self, d: date):
         """早闭日仍是交易日（不是全日休市）。"""
@@ -212,18 +232,19 @@ class TestIsTradingDay:
         assert is_trading_day(thanksgiving) is False
 
     @pytest.mark.parametrize(
-        "d", [date(2020, 12, 31), date(2028, 1, 3), date(2029, 1, 1)]
+        "d", [date(2020, 12, 31), date(2029, 1, 3), date(2030, 1, 1)]
     )
     def test_unknown_year_raises(self, d: date):
         """超出已配置年份 → 显式 ConfigError（不做规则推算兜底）。"""
         with pytest.raises(
-            ConfigError, match="2021, 2022, 2023, 2024, 2025, 2026, 2027"
+            ConfigError,
+            match="2021, 2022, 2023, 2024, 2025, 2026, 2027, 2028",
         ):
             is_trading_day(d)
 
-    @pytest.mark.parametrize("year", range(2021, 2028))
+    @pytest.mark.parametrize("year", range(2021, 2029))
     def test_configured_years_do_not_raise(self, year: int):
-        """2021–2027 已配置年份不再抛 ConfigError（与库内日线起点对齐）。"""
+        """2021–2028 已配置年份不再抛 ConfigError（与库内日线起点对齐）。"""
         assert isinstance(is_trading_day(date(year, 12, 1)), bool)
 
     def test_early_closings_table(self):

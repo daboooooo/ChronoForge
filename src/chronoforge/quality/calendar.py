@@ -6,7 +6,7 @@
 - EARLY_CLOSINGS 提前闭市日参考集合（早闭日仍是交易日）
 
 扩展方式：在 `_NYSE_HOLIDAYS` 中显式新增年份条目（浮动假日与 observed
-规则落到具体日期）。当前覆盖 2021–2027（与库内日线数据起点对齐）。
+规则落到具体日期）。当前覆盖 2021–2028（与库内日线数据起点对齐）。
 查询未配置年份时显式抛 `ConfigError`（可诊断），不隐式兜底。P1 若引入
 正式交易日历库，替换 is_trading_day 实现，接口不变。
 """
@@ -19,7 +19,7 @@ from datetime import date, timedelta
 
 from chronoforge.exceptions import ConfigError
 
-# ── 配置化假日表（NYSE 官方日历，覆盖 2021–2027） ──────────────────
+# ── 配置化假日表（NYSE 官方日历，覆盖 2021–2028） ──────────────────
 # 按年份显式列出具体日期；浮动假日（MLK/总统日/感恩节等）与周末 observed
 # 规则已在编写时落到日期，运行时不做推算。2021–2025 依据 NYSE Group 官方
 # 假日与提前闭市公告（2020-12-28 / 2021-12-27 / 2022-12-21）。
@@ -106,6 +106,18 @@ _NYSE_HOLIDAYS: dict[int, frozenset[date]] = {
         date(2027, 9, 6),    # Labor Day
         date(2027, 11, 25),  # Thanksgiving
         date(2027, 12, 24),  # Christmas observed（12/25 周六）
+        date(2027, 12, 31),  # New Year's Day 2028 observed（2028/1/1 周六）
+    }),
+    2028: frozenset({
+        date(2028, 1, 17),   # MLK Day（1 月第 3 个周一）
+        date(2028, 2, 21),   # Presidents' Day（2 月第 3 个周一）
+        date(2028, 4, 14),   # Good Friday（Easter 2028-04-16）
+        date(2028, 5, 29),   # Memorial Day（5 月最后一个周一）
+        date(2028, 6, 19),   # Juneteenth（周一）
+        date(2028, 7, 4),    # Independence Day（周二）
+        date(2028, 9, 4),    # Labor Day（9 月第 1 个周一）
+        date(2028, 11, 23),  # Thanksgiving（11 月第 4 个周四）
+        date(2028, 12, 25),  # Christmas（周一）
     }),
 }
 
@@ -126,6 +138,8 @@ EARLY_CLOSINGS: frozenset[date] = frozenset({
     date(2026, 11, 27),  # Thanksgiving 次日
     date(2026, 12, 24),  # Christmas Eve
     date(2027, 11, 26),  # Thanksgiving 次日
+    date(2028, 7, 3),    # Independence Day 前一日（7/4 周二）
+    date(2028, 11, 24),  # Thanksgiving 次日
 })
 
 
