@@ -155,3 +155,43 @@ def test_selection_to_chain_steps() -> None:
         ("liquidity", ["--date", "2026-11-25"]),
         ("kline", ["--symbol", "BTCUSDT"]),
     ]
+
+
+# ── FDAM 接入 ─────────────────────────────────────────────────────
+
+
+def test_menu_items_include_fdam() -> None:
+    assert "fdam" in [key for key, _label in gr.MENU_ITEMS]
+    assert "fdam" in gr.SCRIPT_PATHS
+    assert gr.SCRIPT_PATHS["fdam"].exists()
+
+
+def test_build_argv_fdam_no_params() -> None:
+    assert gr.build_argv("fdam", {}) == []
+
+
+def test_collect_answers_fdam_no_params() -> None:
+    def _fail(_prompt: str) -> str:
+        raise AssertionError("fdam 无参数，不应询问")
+    assert gr.collect_answers("fdam", _fail) == {}
+
+
+def test_run_report_no_argv_entry(tmp_path) -> None:
+    """无参入口（如 fdam main()）正确调度且 None 退出码映射为 0。"""
+    script = tmp_path / "stub_noargv.py"
+    script.write_text("called = []\n\ndef main():\n    called.append(1)\n", encoding="utf-8")
+    gr.SCRIPT_PATHS["stub"] = script
+    try:
+        assert gr.run_report("stub", []) == 0
+    finally:
+        del gr.SCRIPT_PATHS["stub"]
+
+
+def test_run_report_argv_entry(tmp_path) -> None:
+    script = tmp_path / "stub_argv.py"
+    script.write_text("def main(argv):\n    return 3\n", encoding="utf-8")
+    gr.SCRIPT_PATHS["stub2"] = script
+    try:
+        assert gr.run_report("stub2", ["--x"]) == 3
+    finally:
+        del gr.SCRIPT_PATHS["stub2"]

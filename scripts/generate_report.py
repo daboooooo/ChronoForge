@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import inspect
 import importlib.util
 import re
 import sys
@@ -24,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT_PATHS: dict[str, Path] = {
     "liquidity": ROOT / "scripts" / "daily_liquidity_report.py",
     "kline": ROOT / "scripts" / "kline_analysis_report.py",
+    "fdam": ROOT / "scripts" / "generate_fdam_html.py",
 }
 
 _ET = ZoneInfo("America/New_York")
@@ -108,8 +110,21 @@ def load_report_module(path: Path):
 
 
 def run_report(report: str, argv: list[str]) -> int:
-    """执行单个报告入口并转发退出码。"""
-    return int(load_report_module(SCRIPT_PATHS[report]).main(argv))
+    """执行单个报告入口并转发退出码。
+
+    兼容两类入口签名：main(argv)（流动性/K线）与 main()（fdam，无参且无
+    返回值，None 退出码映射为 0）。
+    """
+    func = load_report_module(SCRIPT_PATHS[report]).main
+    try:
+        required = [
+            p for p in inspect.signature(func).parameters.values()
+            if p.default is inspect.Parameter.empty
+        ]
+    except (TypeError, ValueError):
+        required = []
+    ret = func(argv) if required else func()
+    return int(ret) if ret is not None else 0
 
 
 def run_chain(
@@ -152,12 +167,14 @@ KLINE_PARAMS: list[ParamSpec] = [
 REPORT_PARAMS: dict[str, list[ParamSpec]] = {
     "liquidity": LIQUIDITY_PARAMS,
     "kline": KLINE_PARAMS,
+    "fdam": [],  # 固定 MD→HTML 再生成，无参数
 }
 
 MENU_ITEMS: list[tuple[str, str]] = [
     ("all", "全链路（流动性日报 → K线报告，刷新 regime 联动）"),
     ("liquidity", "每日流动性简报"),
     ("kline", "K线技术指标与形态分析报告"),
+    ("fdam", "FDAM 政策关注度模型 HTML 再生成"),
 ]
 
 
