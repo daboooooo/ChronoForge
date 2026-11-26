@@ -32,6 +32,7 @@ from chronoforge.report.freshness import build_freshness, build_gaps, classify_g
 from chronoforge.report.judgments import build_judgments, build_scorecard
 from chronoforge.report.market import build_etf_flow_chart, build_rates_chart
 from chronoforge.report.metrics import compute_metrics, to_pairs
+from chronoforge.report.regime import compute_regime
 from chronoforge.report.rules import backtest_rules
 from chronoforge.report.tax_calendar import tax_period_dates
 from chronoforge.report.tga_sections import build_tga_facts
@@ -402,6 +403,7 @@ def build_facts(report_day: date, report_dir: Path | None = None) -> dict[str, A
     cutoffs = payload.get("cutoffs", {})
     rows = build_freshness(cutoffs, report_day)
     metrics = compute_metrics(payload)
+    regime = compute_regime(payload)
     rules = backtest_rules(payload, report_day)
     gaps = build_gaps(rows)
     anomalies = _source_anomalies(report_day)
@@ -487,6 +489,7 @@ def build_facts(report_day: date, report_dir: Path | None = None) -> dict[str, A
         "freshness": [r.to_dict() for r in rows],
         "freshness_summary": _freshness_summary(rows),
         "metrics": metrics,
+        "regime": regime,
         "rules": rules,
         "events": events,
         "tga_report": tga_block,

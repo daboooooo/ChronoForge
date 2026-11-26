@@ -126,6 +126,106 @@ def _summary_lines(facts: dict[str, Any], narrative: dict[str, Any]) -> list[str
     return cast(list[str], narrative["summary"][:6])
 
 
+# ── Regime 结论卡片 ───────────────────────────────────────────────
+
+
+_PART_LABEL = {
+    "R1": "准备金区间", "R2": "准备金4周", "R3": "ON RRP 4周",
+    "R4": "TGA 4周", "R5": "spread", "R6": "SRF",
+}
+
+
+def _regime_parts_text(parts: dict[str, int]) -> str:
+    return " · ".join(f"{_PART_LABEL[k]} {v:+d}" for k, v in parts.items())
+
+
+def _regime_directions_text(regime: dict[str, Any]) -> str:
+    dirs = regime.get("directions") or []
+    if not dirs:
+        if regime.get("stress"):
+            return "无（压力警报下方向建议清空）"
+        if regime.get("regime") == "neutral":
+            return "无（中性 regime 无生效方向）"
+        return "无（该 regime 下无通过回测门禁的格子）"
+    items = []
+    for d in dirs:
+        ev = d["evidence"]
+        items.append(
+            f"{d['label']} {d['direction_label']}"
+            f"（20 日前瞻 win {_fmt(ev['win_rate_pct'], 1)}%，"
+            f"n={ev['n']}，t={_fmt(ev['welch_t'], 2)}）"
+        )
+    return "；".join(items)
+
+
+def _regime_components_text(regime: dict[str, Any]) -> str:
+    c = regime.get("components", {})
+    res = c.get("reserve", {})
+    return (
+        f"准备金 {_fmt(res.get('level_t'), 3)}T {res.get('zone') or '未知'}"
+        f"（4 周 {_chg(res.get('chg4w_b'))}B）"
+        f" · ON RRP 4 周 {_chg(c.get('rrp_chg4w_b'))}B"
+        f" · TGA 4 周 {_chg(c.get('tga_chg4w_b'))}B"
+        f" · SOFR−EFFR {_fmt(c.get('spread_bp'), 1)}bp"
+        f" · SRF 30 日峰值 {_fmt(c.get('srf_max30d_b'), 2)}B"
+        f" · VIX {_fmt(c.get('vix'), 1)}"
+    )
+
+
+def _regime_md(facts: dict[str, Any]) -> list[str]:
+    rg = facts.get("regime") or {}
+    if not rg.get("available"):
+        return ["## 结论卡片 · Regime", "", f"- Regime 不可用：{rg.get('note', '数据不足')}"]
+    lines = [f"## 结论卡片 · Regime（as-of {rg.get('asof')}）", ""]
+    stress_txt = "；压力警报：" + "；".join(rg["stress_reasons"]) if rg.get("stress") else ""
+    lines.append(
+        f"- **状态：{rg.get('regime_label')}**（总分 {rg.get('score'):+d}；"
+        f"{_regime_parts_text(rg.get('parts', {}))}）"
+        f" · 仓位档位：**{rg.get('position_tier_label')}**{stress_txt}"
+    )
+    lines.append(f"- 方向建议（仅回测通过门禁的格子）：{_regime_directions_text(rg)}")
+    trans = rg.get("transitions") or []
+    lines.append(
+        "- 近 10 日转换：" + ("；".join(trans) if trans else "无")
+    )
+    lines.append(f"- 组件（as-of 见新鲜度矩阵）：{_regime_components_text(rg)}")
+    lines.append(f"- 口径：{rg.get('definitions', {}).get('score')}；"
+                 f"{rg.get('definitions', {}).get('evidence')}")
+    return lines
+
+
+def _regime_regime_tone(regime: dict[str, Any]) -> str:
+    if regime.get("stress"):
+        return "danger"
+    return {"expand": "ok", "contract": "danger"}.get(regime.get("regime"), "muted")
+
+
+def _regime_html(facts: dict[str, Any]) -> str:
+    rg = facts.get("regime") or {}
+    if not rg.get("available"):
+        return ('<div class="card"><b>结论卡片 · Regime</b><div class="muted">'
+                f'不可用：{_esc(rg.get("note", "数据不足"))}</div></div>')
+    tone = _regime_regime_tone(rg)
+    stress_badge = ('<span class="badge danger">压力警报</span>'
+                    if rg.get("stress") else "")
+    trans = rg.get("transitions") or []
+    trans_txt = _esc("；".join(trans)) if trans else "近 10 日无状态转换"
+    defs = rg.get("definitions", {})
+    return f"""<div class="card">
+<b>结论卡片 · Regime（as-of {_esc(rg.get('asof'))}）</b>
+<div style="margin-top:6px;font-size:15px">
+  <span class="badge {tone}">{_esc(rg.get('regime_label'))} · 总分 {_esc(f"{rg.get('score'):+d}")}</span>
+  {stress_badge}
+  <span class="badge">仓位档位：{_esc(rg.get('position_tier_label'))}</span>
+</div>
+<div style="margin-top:6px">{_esc(_regime_parts_text(rg.get('parts', {})))}</div>
+<div style="margin-top:6px"><b>方向建议</b>（仅回测通过门禁的格子）：{_esc(_regime_directions_text(rg))}</div>
+<div class="muted" style="margin-top:6px">转换：{trans_txt}</div>
+<div style="margin-top:6px">{_esc(_regime_components_text(rg))}</div>
+<div class="muted" style="margin-top:6px">口径：{_esc(defs.get('score'))} · {_esc(defs.get('evidence'))}</div>
+</div>"""
+
+
 # ── Markdown ──────────────────────────────────────────────────────
 
 
@@ -144,6 +244,8 @@ def render_markdown(
     )
     lines.append(f"> 生成方式：{narrative['mode']}（确定性规则模板，无 LLM）")
     lines.append(f"> {narrative['calendar_line']}")
+    lines.append("")
+    lines.extend(_regime_md(facts))
     lines.append("")
     lines.append("## 关键序列 as-of")
     lines.append("")
@@ -1342,6 +1444,7 @@ def render_html(
   <div class="cutoff">{_esc(narrative['data_cutoff_line'])}</div>
   <div class="cutoff muted">{_esc(narrative['calendar_line'])}</div>
   {_gap_html(facts)}
+  {_regime_html(facts)}
   <h2>关键序列 as-of</h2>
   <div class="card">{_key_asof_html(facts)}</div>
   <div class="kpis">{kpis}</div>
