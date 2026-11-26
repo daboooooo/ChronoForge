@@ -3,10 +3,10 @@
 #
 # 执行模型（2026-11-08 起）：
 #   - 每日单一批次：北京时间 15:40（07:40 UTC）执行一次批次更新，
-#     随后 16:10（08:10 UTC）生成日报。批次实测约 320s，08:10 留约
-#     24 分钟缓冲吸收抖动，保证报告读到当批数据。批次完成状态写入
-#     var/run/daily_update.json，日报以该文件为前置条件，不能只靠日历
-#     时刻硬碰；超时/失败时报告使用最近一次成功批次并显式标注 as-of。
+#     批次结束后立即生成日报（不再依赖单独的 16:10 调度）。批次实测约
+#     320s；完成状态写入 var/run/daily_update.json，日报以该文件为前置
+#     条件，不能只靠日历时刻硬碰；超时/失败时报告使用最近一次成功批次
+#     并显式标注 as-of。仍保留 report 子命令用于手动重跑或外部调度。
 #   - 每日批次默认只刷新日报输入源（fred/treasury_fiscal/nyfed/yahoo/sosovalue，
 #     全量刷新，不做到期过滤）；可用 DAILY_SOURCES 覆盖：
 #       · DAILY_SOURCES="fred treasury_fiscal" → 只刷指定源（全量）
@@ -16,7 +16,7 @@
 #     且加密交易所网络在当前环境不可达（单 dataset 约 34s 超时）；日报只消费
 #     上列输入源，CCXT 等高频数据继续由 loop 负责，能力不被删除。
 #   - 高频项保留整点轮询：loop 子命令仍按小时轮询（--due-only），只为
-#     1h/4h 等子日频数据集服务（加密行情等）。
+#     1h/4h 等子日频数据集服务（加密行情等），不生成日报。
 #   - 锁模型：loop 的"单例锁"仍为 mkdir + 生命周期持有（防止两个循环
 #     并发）；真正的写锁改为【每轮短持有】的 var/run/update-write.lock，
 #     loop 每轮、run 每次、daily 整批各自获取，因此单批日报不会被一整
@@ -26,15 +26,16 @@
 #
 # 用法:
 #   ./scripts/hourly_update.sh daily [透传参数]
-#       执行每日全量批次（带超时与状态文件），完成后退出；供 15:40 调度调用。
+#       执行每日全量批次（带超时与状态文件），完成后自动生成日报并退出。
 #   ./scripts/hourly_update.sh report [透传参数]
-#       生成当日日报（只读，不获取更新写锁）；供 16:10 调度调用。
+#       单独生成当日日报（只读，不获取更新写锁）；用于手动重跑或外部调度。
 #       退出码：0 已生成/非交易日跳过，2 数据降级，3 生成失败。
 #   ./scripts/hourly_update.sh [loop] [透传参数]
 #       前台常驻：启动立即轮询一次，之后每整点轮询；每轮仅更新到期
-#       dataset（--due-only），成功后更新分析图；Ctrl+C 退出。
+#       dataset（--due-only），成功后更新分析图；不生成日报；Ctrl+C 退出。
 #   ./scripts/hourly_update.sh run [透传参数]
-#       手动执行一轮【全量】更新后退出（补缺口/抓修订）；不写日报状态文件。
+#       手动执行一轮【全量】更新后退出（补缺口/抓修订）；成功后写入
+#       batch=run 的更新状态并自动生成日报。
 #
 # 环境变量:
 #   INTERVAL_SECONDS       loop 调度周期（默认 3600，按整小时对齐）
@@ -173,6 +174,11 @@ do_round() {
         log "更新失败 (rc=$rc)，跳过图表更新"
         return "$rc"
     fi
+    # run/loop 路径同样会更新 canonical DTS；这里补上派生重建，
+    # 否则 derived TGA 日值会停在旧日期，日报误报 TGA_DAILY 滞后。
+    if ! run_tga_reconstruct "$LOG_FILE"; then
+        log "TGA 派生重建失败（沿用既有 derived，报告按 as-of 标注）"
+    fi
     run_plots
 }
 
@@ -235,28 +241,43 @@ countdown_to() {
     printf '%*s\r' 72 ""
 }
 
-# 写日报状态文件（原子替换：先写临时文件再 mv，避免报告读到半截 JSON）。
-# status: ok / partial / timeout / blocked / failed
-write_daily_status() {
-    local status="$1" rc="$2" started="$3" finished="$4" tmp
+# 写批次状态文件（原子替换：先写临时文件再 mv，避免报告读到半截 JSON）。
+# batch: daily / run；status: ok / partial / timeout / blocked / failed
+write_batch_status() {
+    local batch="$1" status="$2" rc="$3" started="$4" finished="$5" tmp
     tmp="$DAILY_STATUS_FILE.tmp.$$"
     printf '%s' \
-        "{\"schema_version\":\"1.0\",\"batch\":\"daily\",\"started_at\":\"$started\",\"finished_at\":\"$finished\",\"status\":\"$status\",\"exit_code\":$rc,\"sources\":\"${DAILY_SOURCES}\",\"window_seconds\":$WINDOW_SECONDS,\"timeout_seconds\":$BATCH_TIMEOUT_SECONDS}" > "$tmp"
+        "{\"schema_version\":\"1.0\",\"batch\":\"$batch\",\"started_at\":\"$started\",\"finished_at\":\"$finished\",\"status\":\"$status\",\"exit_code\":$rc,\"sources\":\"${DAILY_SOURCES}\",\"window_seconds\":$WINDOW_SECONDS,\"timeout_seconds\":$BATCH_TIMEOUT_SECONDS}" > "$tmp"
     mv "$tmp" "$DAILY_STATUS_FILE"
 }
 
 # TGA 派生重建（canonical DTS → data/derived/tga_daily_balance）。
-# 数据更新批次的一部分：重建是幂等增量，实测约 10s；失败只降级为 partial，
-# 不阻塞报告（报告会按 derived 的最新日期标注 as-of）。
+# 数据更新批次的一部分：重建是幂等增量，实测约 10s；失败不阻塞报告
+# （报告会按 derived 的最新日期标注 as-of）。$1 为日志文件，缺省写批次日志。
 run_tga_reconstruct() {
+    local log_file="${1:-$DAILY_BATCH_LOG}"
     log "--- TGA 派生重建 ---"
     local rc=0
     set +e
     "$UV_BIN" run python "$PROJECT_DIR/scripts/tga_reconstruct.py" --no-report \
-        >>"$DAILY_BATCH_LOG" 2>&1
+        >>"$log_file" 2>&1
     rc=$?
     set -e
     log "TGA 派生重建结束 (rc=$rc)"
+    return "$rc"
+}
+
+# 数据更新完成后生成日报（只读；报告失败不回滚数据批次）。
+# 退出码沿用日报：0 已生成/非交易日，2 数据降级，3 生成失败。
+run_daily_report() {
+    log "--- 日报生成 ---"
+    local rc=0
+    set +e
+    "$UV_BIN" run python "$PROJECT_DIR/scripts/daily_liquidity_report.py" \
+        >>"$REPORT_LOG" 2>&1
+    rc=$?
+    set -e
+    log "日报生成结束 (rc=$rc)，日志: $REPORT_LOG"
     return "$rc"
 }
 
@@ -270,7 +291,7 @@ do_daily() {
 
     if ! acquire_write_lock; then
         finished="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
-        write_daily_status "blocked" 3 "$started" "$finished"
+        write_batch_status "daily" "blocked" 3 "$started" "$finished"
         log "=== daily 批次被写锁阻塞，未执行 (status=blocked) ==="
         exit 3
     fi
@@ -334,8 +355,14 @@ do_daily() {
 
     release_write_lock
     finished="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
-    write_daily_status "$status" "$rc" "$started" "$finished"
+    write_batch_status "daily" "$status" "$rc" "$started" "$finished"
     log "=== daily 批次结束 (status=$status, rc=$rc, 用时 ${waited}s) ==="
+    # 数据批次结束后立即生成日报，避免外部调度缺失时报告仍停留在旧数据
+    local report_rc=0
+    run_daily_report || report_rc=$?
+    if [ "$report_rc" -ne 0 ]; then
+        log "日报生成返回 rc=$report_rc（2=数据降级，3=生成失败），数据批次 rc=$rc"
+    fi
     exit "$rc"
 }
 
@@ -355,7 +382,7 @@ do_report() {
     exit "$rc"
 }
 
-# 手动一轮全量：不写日报状态文件。
+# 手动一轮全量：成功后写入 batch=run 状态并生成日报。
 do_once() {
     require_uv
     mkdir -p "$LOG_DIR" "$RUN_DIR"
@@ -364,8 +391,20 @@ do_once() {
     fi
     trap release_write_lock EXIT
 
-    local rc=0
+    local started finished rc=0 report_rc=0
+    started="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
     do_round "$@" || rc=$?
+    finished="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+    if [ "$rc" -eq 0 ]; then
+        write_batch_status "run" "ok" 0 "$started" "$finished"
+        run_daily_report || report_rc=$?
+        if [ "$report_rc" -ne 0 ]; then
+            log "日报生成返回 rc=$report_rc（2=数据降级，3=生成失败）"
+        fi
+        if [ "$report_rc" -ge 3 ]; then
+            rc="$report_rc"
+        fi
+    fi
     exit "$rc"
 }
 
