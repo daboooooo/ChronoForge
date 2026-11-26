@@ -68,3 +68,26 @@ def build_argv(report: str, answers: dict[str, object]) -> list[str]:
         if answers.get("replay"):
             argv += ["--replay"]
     return argv
+
+
+def ask(
+    prompt: str,
+    default: str,
+    validate: Callable[[str], str | None],
+    input_fn: Callable[[str], str],
+) -> str:
+    """单参数询问：回车=默认；非法输入就地重问。"""
+    suffix = f" [默认: {default}]" if default else ""
+    while True:
+        raw = input_fn(f"{prompt}{suffix}: ").strip()
+        if not raw:
+            return default
+        err = validate(raw)
+        if err is None:
+            return raw
+        print(f"  输入无效：{err}")
+
+
+def ask_yes(prompt: str, input_fn: Callable[[str], str]) -> bool:
+    """是/否询问：回车=是。"""
+    return input_fn(f"{prompt} [Y/n]: ").strip().lower() != "n"

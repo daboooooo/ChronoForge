@@ -64,3 +64,25 @@ def test_build_argv_kline_omits_unset() -> None:
     assert gr.build_argv("kline", {
         "symbols": "", "limit": "", "source": "", "replay": False,
     }) == []
+
+
+def test_ask_returns_default_on_empty() -> None:
+    out = gr.ask("报告日期", "2026-11-26", gr._validate_date, lambda _p: "")
+    assert out == "2026-11-26"
+
+
+def test_ask_reasks_on_invalid_then_accepts() -> None:
+    inputs = iter(["2026-13-01", "2026-11-26"])
+    out = gr.ask("报告日期", "", gr._validate_date, lambda _p: next(inputs))
+    assert out == "2026-11-26"
+
+
+def test_ask_accepts_valid_input() -> None:
+    out = gr.ask("数量上限", "", gr._validate_int, lambda _p: "30")
+    assert out == "30"
+
+
+def test_ask_yes_defaults_to_yes() -> None:
+    assert gr.ask_yes("确认执行?", lambda _p: "") is True
+    assert gr.ask_yes("确认执行?", lambda _p: "n") is False
+    assert gr.ask_yes("确认执行?", lambda _p: "N") is False
