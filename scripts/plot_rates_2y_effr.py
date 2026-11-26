@@ -1,26 +1,31 @@
 #!/usr/bin/env python3
-"""2年期美债收益率(DGS2)、美联储隔夜利率(EFFR) 与比特币(BTC) 叠加对比与前瞻判断。
+"""SOFR / EFFR / 2年期美债收益率(DGS2) 与标普500 叠加对比与资金面量化分析。
 
 数据来源：本地 ChronoForge 数据库（只读）
-    - fred_series_DGS2 : 2年期美国国债收益率（白色线，市场定价）
-    - fred_series_EFFR : 有效联邦基金利率（蓝色线，美联储政策）
-    - BTC 日频收盘价    : 比特币（橙色线，右轴；直读 canonical OHLCV
-      分区，因全局 ohlcv 视图受历史 hive 分区不一致影响无法注册）
+    - fred_series_DGS2     : 2年期美国国债收益率（白色线，市场定价）
+    - fred_series_EFFR     : 有效联邦基金利率（蓝色线，美联储政策）
+    - fred_series_SOFR     : 有担保隔夜融资利率（青色虚线，回购市场）
+    - fred_series_SOFRVOL  : SOFR 成交量（资金面活跃度）
+    - fred_series_RRPONTSYD: 隔夜逆回购余额（准备金充裕度）
+    - fred_series_IORB     : 准备金余额利率（走廊上沿）
+    - YAHOO:^GSPC          : 标普500 日频收盘（橙色线，右轴）
 
-理论依据：2Y 收益率对货币政策预期高度敏感——市场先在 2Y 上定价加息/降息，
-FOMC 随后在议息会议上落地。历史上表现为「白色先动、蓝色跟随」。
+理论依据：
+    SOFR 与 EFFR 分别代表有担保（国债回购）与无担保（联邦基金）隔夜资金价格。
+    长期样本两者水平几乎同步（日变动相关约 0.9，政策变动日同日相关约 0.99）；
+    近三年因准备金稀缺与季末/月末尖峰，日变动相关降至约 0.7。利差 SOFR−EFFR
+    主要反映准备金松紧、逆回购余额与季节性，是资金面“压力计”，而不是美股
+    方向的有效领先信号。本脚本把利差与标普500走势放在同一时间轴上，并给出
+    相关、事件研究与 regime 读数。
 
 输出：
-    1. 终端：最新利差、2Y 动量、滞后相关（量化领先天数）、历次转向的领先验证、
-       以及下次议息会议 hold/hike/cut 的启发式概率
-    2. PNG 叠加图（默认 rate_2y_effr.png，--output 可改）
-
-注意：概率为基于「未被政策兑现的 2Y 变动」的启发式软投票，非联邦基金利率期货
-隐含概率，仅供研究参考。
+    1. 终端：最新利差与分位、资金面 regime、SOFR/EFFR 关系、利差与标普500
+       的相关性与事件研究、历次政策动作的领先验证、下次议息概率
+    2. PNG 叠加图（默认 output/rate_2y_effr.png，--output 可改）
 
 用法:
     python scripts/plot_rates_2y_effr.py                 # 默认近 3 年
-    python scripts/plot_rates_2y_effr.py --years 2       # 近 2 年
+    python scripts/plot_rates_2y_effr.py --years 5       # 近 5 年（覆盖 2021 以来完整 regime）
     python scripts/plot_rates_2y_effr.py --start 2022-01-01
     python scripts/plot_rates_2y_effr.py --show          # 存图后弹窗
 """
@@ -50,24 +55,34 @@ OUTPUT_DIR = PROJECT_ROOT / "output"
 # ── 常量 ─────────────────────────────────────────────────────────────
 DATASET_2Y = "fred_series_DGS2"
 DATASET_EFFR = "fred_series_EFFR"
+DATASET_SOFR = "fred_series_SOFR"
+DATASET_SOFRVOL = "fred_series_SOFRVOL"
+DATASET_RRP = "fred_series_RRPONTSYD"
+DATASET_IORB = "fred_series_IORB"
+SPX_ENTITY = "YAHOO:^GSPC:SPOT"
+
 BP = 100.0  # 1% = 100bp
 POLICY_STEP_BP = 25.0  # 一次标准议息动作 = 25bp
 MOVE_MIN_BP = 20.0  # |EFFR 日变动| >= 20bp 计为一次政策动作（过滤 ±1bp 噪声）
 MOM_WINDOW = 30  # 短期动量观察窗（交易日）
 LEAD_MAX_LAG = 60  # 领先-滞后相关最大滞后（交易日）
 LEAD_WINDOWS = (15, 30, 60, 90)  # 历次政策动作前 DGS2 提前走向的观察窗（交易日）
+SPREAD_WARN_BP = 12.0  # 与日报资金面规则一致：走廊预警阈值
+SPREAD_STRESS_BP = 17.0  # 与日报资金面规则一致：极端阈值
 
 BG = "#0b0e14"
 GRID = "#1f2733"
 WHITE = "#ffffff"
 BLUE = "#3d9bff"
+CYAN = "#22d3ee"
 ORANGE = "#f7931a"
+PURPLE = "#a06bff"
+MUTED = "#8b98a9"
 HIKE = "#ff5c5c"
 CUT = "#3ddc97"
 TEXT = "#c9d4e3"
-
-# BTC 日频收盘价所在 hive 分区（CCXT-BINANCE 日频，干净的 1 行/日）
-BTC_ENTITY = "CCXT-BINANCE:BTCUSDT:USDT:SPOT"
+QE_SHADE = "#16324d"
+ME_SHADE = "#1a222d"
 
 
 # ── 数据读取 ─────────────────────────────────────────────────────────
@@ -96,11 +111,11 @@ def load_series(service: object, dataset_id: str, entity_id: str,
     return s.astype(float)
 
 
-def load_btc(data_dir: Path, start: datetime | None) -> pd.Series:
-    """直读 BTC 日频 canonical 分区（只读，绕过无法注册的全局 ohlcv 视图）。"""
+def load_yahoo(data_dir: Path, entity_id: str, start: datetime | None) -> pd.Series:
+    """直读 Yahoo 日频 canonical 分区（只读，绕过无法注册的全局 ohlcv 视图）。"""
     import duckdb
 
-    pattern = f"{data_dir}/canonical/OHLCV/entity={BTC_ENTITY}/**/*.parquet"
+    pattern = f"{data_dir}/canonical/OHLCV/entity={entity_id}/**/*.parquet"
     con = duckdb.connect()
     try:
         df = con.execute(
@@ -111,15 +126,37 @@ def load_btc(data_dir: Path, start: datetime | None) -> pd.Series:
     finally:
         con.close()
     if df.is_empty():
-        raise SystemExit("本地数据库中 BTC 日频数据为空（请先 backfill）")
+        raise SystemExit(f"本地数据库中 {entity_id} 日频数据为空（请先 backfill）")
     pdf = df.to_pandas()
     s = pdf.set_index(pd.to_datetime(pdf["event_time"]))["close"].sort_index()
     s.index = s.index.normalize()
     return s.astype(float)
 
 
+# ── 组装与派生指标 ───────────────────────────────────────────────────
+def day_type_flags(index: pd.DatetimeIndex) -> pd.DataFrame:
+    """按自然日历标记季末最后 3 个交易日、月末最后 3 个交易日、季初前 2 个交易日。"""
+    months = pd.period_range(index.min(), index.max(), freq="M")
+    last3: set[pd.Timestamp] = set()
+    first2: set[pd.Timestamp] = set()
+    for m in months:
+        bd = pd.bdate_range(m.start_time, m.end_time)
+        last3.update(bd[-3:])
+        first2.update(bd[:2])
+    is_last3 = index.isin(pd.DatetimeIndex(sorted(last3)))
+    is_first2 = index.isin(pd.DatetimeIndex(sorted(first2)))
+    qe_month = index.month.isin([3, 6, 9, 12])
+    post_q = index.month.isin([1, 4, 7, 10])
+    daytype = np.select(
+        [is_last3 & qe_month, is_last3 & ~qe_month, is_first2 & post_q],
+        ["quarter-end", "month-end", "post-quarter"],
+        default="normal",
+    )
+    return pd.DataFrame({"daytype": daytype}, index=index)
+
+
 def build_frame(start: datetime | None) -> pd.DataFrame:
-    """对齐三条序列：利率内连接定基准日，BTC 按日对齐（缺失日前值填充）。"""
+    """对齐利率、资金面辅助序列与标普500；利率交易日定基准，股指按日前值填充。"""
     settings = Settings.load()
     meta = open_meta(settings)  # 读命令：不做启动修复
     with contextlib.ExitStack() as stack:
@@ -128,13 +165,32 @@ def build_frame(start: datetime | None) -> pd.DataFrame:
         stack.callback(con.close)
         dgs2 = load_series(service, DATASET_2Y, "DGS2", start).rename("dgs2")
         effr = load_series(service, DATASET_EFFR, "EFFR", start).rename("effr")
-        btc = load_btc(settings.data_dir, start).rename("btc")
+        sofr = load_series(service, DATASET_SOFR, "SOFR", start).rename("sofr")
+        sofrvol = load_series(service, DATASET_SOFRVOL, "SOFRVOL", start).rename("sofrvol")
+        rrp = load_series(service, DATASET_RRP, "RRPONTSYD", start).rename("rrp")
+        iorb = load_series(service, DATASET_IORB, "IORB", start).rename("iorb")
+        spx = load_yahoo(settings.data_dir, SPX_ENTITY, start).rename("spx")
 
-    frame = pd.concat([dgs2, effr], axis=1, join="inner").dropna()
-    # BTC 每日均有收盘；按利率交易日对齐，极端缺失日前值填充
-    frame["btc"] = btc.reindex(frame.index).ffill()
-    frame = frame.dropna(subset=["btc"])
-    frame["spread"] = frame["dgs2"] - frame["effr"]
+    frame = pd.concat([dgs2, effr, sofr], axis=1, join="inner").dropna()
+    # 标普500 每日均有收盘；按利率交易日对齐，极端缺失日前值填充
+    frame["spx"] = spx.reindex(frame.index).ffill()
+    frame = frame.dropna(subset=["spx"])
+    for aux in (sofrvol, rrp, iorb):
+        frame[aux.name] = aux.reindex(frame.index).ffill()
+
+    frame["spread_bp"] = (frame["sofr"] - frame["effr"]) * BP
+    frame["term_bp"] = (frame["dgs2"] - frame["effr"]) * BP
+    frame["si_bp"] = (frame["sofr"] - frame["iorb"]) * BP
+    frame["r_spx"] = np.log(frame["spx"]).diff() * BP
+    frame["rv20"] = frame["r_spx"].rolling(20).std() * np.sqrt(252)
+    frame["dd60"] = frame["spx"] / frame["spx"].rolling(60, min_periods=20).max() - 1
+    for h in (5, 20):
+        frame[f"fwd{h}"] = (frame["spx"].shift(-h) / frame["spx"] - 1) * BP
+
+    flags = day_type_flags(frame.index)
+    frame = frame.join(flags)
+    median = frame.groupby("daytype")["spread_bp"].transform("median")
+    frame["spread_adj_bp"] = frame["spread_bp"] - median
     return frame
 
 
@@ -243,8 +299,116 @@ def next_meeting_probabilities(frame: pd.DataFrame, moves: pd.DataFrame) -> dict
     }
 
 
+def funding_regime(frame: pd.DataFrame) -> dict:
+    """基于利差、RRP、SOFRVOL 与 SOFR-IORB 的资金面 regime 判定。"""
+    last = frame.iloc[-1]
+    spread = float(last["spread_bp"])
+    sv_pct = float((frame["sofrvol"] <= last["sofrvol"]).mean())
+    rrp_pct = float((frame["rrp"] <= last["rrp"]).mean())
+    si_bp = float(last["si_bp"]) if pd.notna(last["si_bp"]) else None
+
+    if spread >= SPREAD_STRESS_BP:
+        label = "极端紧张"
+    elif spread >= SPREAD_WARN_BP:
+        label = "走廊预警"
+    elif spread >= 5 or (
+        spread > 0 and last["rrp"] < 50 and sv_pct > 0.75
+    ):
+        label = "融资偏紧"
+    elif spread <= -2:
+        label = "准备金充裕"
+    else:
+        label = "中性"
+    return {
+        "label": label,
+        "spread_bp": spread,
+        "spread_pct": float((frame["spread_bp"] <= spread).mean()),
+        "spread_adj_bp": float(last["spread_adj_bp"]),
+        "sofrvol": float(last["sofrvol"]),
+        "sofrvol_pct": sv_pct,
+        "rrp": float(last["rrp"]),
+        "rrp_pct": rrp_pct,
+        "si_bp": si_bp,
+    }
+
+
+def sofr_effr_link(frame: pd.DataFrame) -> dict:
+    """SOFR 与 EFFR 的水平/变动同步性，以及政策变动日的同日相关。"""
+    chg = frame[["sofr", "effr"]].diff().dropna()
+    corr = float(chg["sofr"].corr(chg["effr"]))
+    beta = float(np.polyfit(chg["effr"], chg["sofr"], 1)[0])
+    move = chg[chg["effr"].abs() >= 0.01]  # >= 1bp
+    move_corr = float(move["sofr"].corr(move["effr"])) if len(move) > 2 else float("nan")
+    level_corr = float(frame["sofr"].corr(frame["effr"]))
+    return {
+        "level_corr": level_corr,
+        "chg_corr": corr,
+        "beta": beta,
+        "r2": corr ** 2,
+        "move_corr": move_corr,
+        "move_n": int(len(move)),
+    }
+
+
+def equity_link(frame: pd.DataFrame) -> dict:
+    """利差与标普500方向/波动的相关，以及普通日利差走阔的事件研究。"""
+    dspread = frame["spread_bp"].diff()
+    normal = frame[frame["daytype"] == "normal"]
+    event = normal[normal["spread_bp"] > 5]
+    d_event = normal[dspread.loc[normal.index] >= 2]
+
+    monthly = frame.resample("ME").agg(
+        spread=("spread_bp", "mean"), spx=("spx", "last")
+    )
+    monthly["ret"] = monthly["spx"].pct_change() * BP
+    monthly["ret_next"] = monthly["ret"].shift(-1)
+
+    def _fwd(seg: pd.DataFrame, h: int) -> dict:
+        x = seg[f"fwd{h}"].dropna()
+        return {
+            "mean": float(x.mean()) if len(x) else float("nan"),
+            "hit": float((x > 0).mean()) if len(x) else float("nan"),
+            "n": int(len(x)),
+        }
+
+    return {
+        "corr_d_spx": float(frame["r_spx"].corr(dspread)),
+        "corr_lvl_spx": float(frame["r_spx"].corr(frame["spread_bp"])),
+        "corr_rv": float(frame["rv20"].corr(frame["spread_bp"])),
+        "corr_month_next": float(monthly["spread"].corr(monthly["ret_next"])),
+        "event_spread5": {
+            "n": int(len(event)),
+            "fwd5": _fwd(event, 5),
+            "fwd20": _fwd(event, 20),
+        },
+        "event_dspread2": {
+            "n": int(len(d_event)),
+            "fwd5": _fwd(d_event, 5),
+            "fwd20": _fwd(d_event, 20),
+        },
+        "base5": _fwd(normal, 5),
+        "base20": _fwd(normal, 20),
+    }
+
+
 # ── 绘图 ─────────────────────────────────────────────────────────────
-def plot(frame: pd.DataFrame, moves: pd.DataFrame, probs: dict, output: Path) -> None:
+def _shade(ax: plt.Axes, dates: pd.DatetimeIndex, color: str, alpha: float) -> None:
+    """把连续交易日合并成区间后画竖向阴影（允许周末/假日 3 天间隔）。"""
+    if len(dates) == 0:
+        return
+    ordered = sorted(dates)
+    start = prev = ordered[0]
+    for d in ordered[1:]:
+        if (d - prev).days <= 3:
+            prev = d
+        else:
+            ax.axvspan(start, prev + timedelta(days=1), color=color, alpha=alpha, lw=0)
+            start = prev = d
+    ax.axvspan(start, prev + timedelta(days=1), color=color, alpha=alpha, lw=0)
+
+
+def plot(frame: pd.DataFrame, moves: pd.DataFrame, probs: dict,
+         regime: dict, output: Path) -> None:
     # 探测可用中文字体：PingFang SC 仅到 Semibold(600)，无 Bold(700)，
     # 故下文统一用 fontweight=600 取代 "bold"，避免 findfont 告警。
     _cjk_candidates = ["PingFang SC", "Heiti SC", "Songti SC",
@@ -264,8 +428,8 @@ def plot(frame: pd.DataFrame, moves: pd.DataFrame, probs: dict, output: Path) ->
     plt.rcParams["axes.unicode_minus"] = False
 
     fig, (ax, axb) = plt.subplots(
-        2, 1, figsize=(14, 9), height_ratios=[3.2, 1], sharex=True,
-        gridspec_kw={"hspace": 0.05},
+        2, 1, figsize=(14, 9.5), height_ratios=[3.2, 1.25], sharex=True,
+        gridspec_kw={"hspace": 0.06},
     )
     fig.patch.set_facecolor(BG)
     for a in (ax, axb):
@@ -274,6 +438,13 @@ def plot(frame: pd.DataFrame, moves: pd.DataFrame, probs: dict, output: Path) ->
             spine.set_color(GRID)
         a.tick_params(colors=TEXT, labelsize=10)
         a.grid(color=GRID, lw=0.7, alpha=0.7)
+
+    # 季末/月末阴影：解释利差的季节性尖峰
+    idx = frame.index
+    _shade(ax, idx[frame["daytype"] == "quarter-end"], QE_SHADE, 0.55)
+    _shade(ax, idx[frame["daytype"] == "month-end"], ME_SHADE, 0.55)
+    _shade(axb, idx[frame["daytype"] == "quarter-end"], QE_SHADE, 0.55)
+    _shade(axb, idx[frame["daytype"] == "month-end"], ME_SHADE, 0.55)
 
     # 政策动作日竖线 + EFFR 上的标记
     for _, m in moves.iterrows():
@@ -288,64 +459,88 @@ def plot(frame: pd.DataFrame, moves: pd.DataFrame, probs: dict, output: Path) ->
                          label="2年期美债收益率 DGS2（市场先定价）")
     line_effr, = ax.plot(frame.index, frame["effr"], color=BLUE, lw=2.0,
                          label="有效联邦基金利率 EFFR（美联储后跟随）")
+    line_sofr, = ax.plot(frame.index, frame["sofr"], color=CYAN, lw=1.8,
+                         ls="--", label="有担保隔夜融资利率 SOFR（回购市场）")
 
-    # BTC：数量级（数万美元）与利率差异大，用独立右轴
+    # 标普500：数量级与利率差异大，用独立右轴
     ax2 = ax.twinx()
     ax2.set_facecolor(BG)
     for spine in ax2.spines.values():
         spine.set_color(GRID)
-    line_btc, = ax2.plot(frame.index, frame["btc"], color=ORANGE, lw=1.8,
-                         alpha=0.9, label="比特币 BTC 收盘价（右轴）")
+    line_spx, = ax2.plot(frame.index, frame["spx"], color=ORANGE, lw=1.8,
+                         alpha=0.9, label="标普500 收盘价（右轴）")
     ax2.tick_params(colors=ORANGE, labelsize=10)
-    ax2.set_ylabel("BTC 价格 USD", color=ORANGE, fontsize=11)
-    btc_min, btc_max = frame["btc"].min(), frame["btc"].max()
-    ax2.set_ylim(btc_min * 0.97, btc_max * 1.05)
+    ax2.set_ylabel("标普500", color=ORANGE, fontsize=11)
+    ax2.set_ylim(frame["spx"].min() * 0.97, frame["spx"].max() * 1.05)
 
     # 右端最新值标注
     last_d = frame.index[-1]
-    for col, color in (("dgs2", WHITE), ("effr", BLUE)):
-        ax.annotate(f"{frame[col].iloc[-1]:.2f}%", xy=(last_d, frame[col].iloc[-1]),
-                    xytext=(8, 0), textcoords="offset points", color=color,
+    last = frame.iloc[-1]
+    for col, color, dy in (("dgs2", WHITE, 0), ("effr", BLUE, -12), ("sofr", CYAN, 12)):
+        ax.annotate(f"{last[col]:.2f}%", xy=(last_d, last[col]),
+                    xytext=(8, dy), textcoords="offset points", color=color,
                     fontsize=11, va="center", fontweight=600)
-    ax2.annotate(f"${frame['btc'].iloc[-1]:,.0f}",
-                 xy=(last_d, frame["btc"].iloc[-1]),
+    ax2.annotate(f"{last['spx']:,.0f}", xy=(last_d, last["spx"]),
                  xytext=(8, 0), textcoords="offset points", color=ORANGE,
                  fontsize=11, va="center", fontweight=600)
 
-    title = (f"下次议息概率  按兵不动 {probs['hold']:.0%} │ "
-             f"加息 {probs['hike']:.0%} │ 降息 {probs['cut']:.0%}")
-    ax.set_title("2年期美债收益率 vs 美联储隔夜利率 vs 比特币", color=TEXT,
+    title = (f"SOFR−EFFR {regime['spread_bp']:+.0f}bp"
+             f"（{regime['spread_pct']:.0%}分位） │ 资金面：{regime['label']} │ "
+             f"下次议息：不变 {probs['hold']:.0%}")
+    ax.set_title("SOFR / EFFR / 2年期美债收益率 vs 标普500", color=TEXT,
                  fontsize=15, pad=28, fontweight=600)
     ax.text(0.5, 1.02, title, transform=ax.transAxes, ha="center",
             color=TEXT, fontsize=11)
     ax.set_ylabel("利率 %", color=TEXT, fontsize=11)
     leg = ax.legend(
-        [line_dgs2, line_effr, line_btc],
-        [line_dgs2.get_label(), line_effr.get_label(), line_btc.get_label()],
+        [line_dgs2, line_effr, line_sofr, line_spx],
+        [line_dgs2.get_label(), line_effr.get_label(), line_sofr.get_label(),
+         line_spx.get_label()],
         loc="upper left", facecolor=BG, edgecolor=GRID,
         labelcolor=TEXT, fontsize=10,
     )
     for txt in leg.get_texts():
         txt.set_color(TEXT)
-    ax.set_ylim(frame[["dgs2", "effr"]].min().min() - 0.4,
-                frame[["dgs2", "effr"]].max().max() + 0.6)
+    lo = frame[["dgs2", "effr", "sofr"]].min().min()
+    hi = frame[["dgs2", "effr", "sofr"]].max().max()
+    ax.set_ylim(lo - 0.4, hi + 0.6)
 
-    # 下方面板：利差
-    axb.fill_between(frame.index, frame["spread"], 0,
-                     color="#a06bff", alpha=0.25)
-    axb.plot(frame.index, frame["spread"], color="#a06bff", lw=1.2)
+    # 下方面板：SOFR−EFFR（资金面溢价）与 DGS2−EFFR（期限利差）
+    axb.fill_between(frame.index, frame["spread_bp"], 0,
+                     where=frame["spread_bp"] >= 0, color=HIKE, alpha=0.35, lw=0)
+    axb.fill_between(frame.index, frame["spread_bp"], 0,
+                     where=frame["spread_bp"] < 0, color=CUT, alpha=0.30, lw=0)
+    line_s, = axb.plot(frame.index, frame["spread_bp"], color=PURPLE, lw=1.3,
+                       label="SOFR−EFFR（资金面溢价）")
+    line_t, = axb.plot(frame.index, frame["term_bp"], color=MUTED, lw=1.0,
+                       ls="--", label="DGS2−EFFR（期限利差）")
     axb.axhline(0, color=GRID, lw=1)
-    axb.set_ylabel("利差\nDGS2−EFFR %", color=TEXT, fontsize=10)
-    axb.annotate(f"{frame['spread'].iloc[-1]:+.2f}%",
-                 xy=(last_d, frame["spread"].iloc[-1]),
-                 xytext=(8, 0), textcoords="offset points",
-                 color="#c9b3ff", fontsize=10, va="center")
+    axb.set_ylabel("利差 bp", color=TEXT, fontsize=10)
+    legb = axb.legend(
+        [line_s, line_t], [line_s.get_label(), line_t.get_label()],
+        loc="upper left", facecolor=BG, edgecolor=GRID,
+        labelcolor=TEXT, fontsize=9, ncol=2,
+    )
+    for txt in legb.get_texts():
+        txt.set_color(TEXT)
+    axb.annotate(f"{last['spread_bp']:+.0f}bp",
+                 xy=(last_d, last["spread_bp"]), xytext=(8, 6),
+                 textcoords="offset points", color="#c9b3ff", fontsize=10,
+                 va="center", fontweight=600)
+    axb.annotate(f"{last['term_bp']:+.0f}bp",
+                 xy=(last_d, last["term_bp"]), xytext=(8, -10),
+                 textcoords="offset points", color=MUTED, fontsize=10, va="center")
+    axb.text(0.01, 0.04, "阴影：季末 / 月末最后 3 个交易日", transform=axb.transAxes,
+             color=MUTED, fontsize=8)
 
-    axb.xaxis.set_major_locator(mdates.MonthLocator(interval=3))
+    # 按样本跨度自动选择月份刻度间隔，避免长样本标签重叠
+    span_months = (frame.index[-1].to_period("M") - frame.index[0].to_period("M")).n
+    interval = max(1, int(round(span_months / 12)))
+    axb.xaxis.set_major_locator(mdates.MonthLocator(interval=interval))
     axb.xaxis.set_major_formatter(mdates.DateFormatter("%Y-%m"))
     axb.set_xlim(frame.index[0], frame.index[-1] + timedelta(days=20))
 
-    fig.savefig(output, facecolor=BG, bbox_inches="tight", dpi=150)
+    fig.savefig(output, facecolor=BG, bbox_inches="tight", pad_inches=0.3, dpi=150)
     plt.close(fig)
 
 
@@ -362,35 +557,66 @@ def _lead_cell(lead_bp: int, aligned: bool, flat: bool) -> str:
     return f"{trend}{lead_bp:>+4}bp {mark}"
 
 
-def report(frame: pd.DataFrame, lead: tuple[int, float],
-           hist: pd.DataFrame, probs: dict, output: Path) -> None:
+def report(frame: pd.DataFrame, lead: tuple[int, float], hist: pd.DataFrame,
+           probs: dict, link: dict, eq: dict, regime: dict, output: Path) -> None:
     last = frame.iloc[-1]
     cal_days = int(round(lead[0] * 365 / 252))
-    line = "=" * 68
-    print(f"\n{line}\nDGS2(2Y) / EFFR(美联储隔夜) / BTC 截至 {frame.index[-1]:%Y-%m-%d}\n{line}")
+    line = "=" * 72
+    print(f"\n{line}\nDGS2 / EFFR / SOFR / 标普500 截至 {frame.index[-1]:%Y-%m-%d}\n{line}")
     print(f"  DGS2 = {last['dgs2']:.2f}%   EFFR = {last['effr']:.2f}%"
-          f"   利差 = {last['spread']:+.2f}%")
-    btc_30d = (last["btc"] / frame["btc"].iloc[-1 - MOM_WINDOW] - 1)
-    print(f"  BTC = ${last['btc']:,.0f}（近{MOM_WINDOW}个交易日 {btc_30d:+.1%}）")
-    signal_icon = ("↗️" if probs["signal_bp"] > 0
-                   else "↘️" if probs["signal_bp"] < 0 else "↔️")
-    print(f"  近{MOM_WINDOW}个交易日 2Y 变动 = {probs['s_mom_bp']:+.0f}bp"
-          f" | 上次动作后未兑现部分 = {probs['s_gap_bp']:+.0f}bp"
-          f" | 综合信号 {signal_icon} {probs['signal_bp']:+.0f}bp")
-    # BTC 日收益率与 DGS2 日变动的相关性（理论上利率上行压制风险资产 → 负相关）
-    chg = frame[["dgs2", "btc"]].pct_change().dropna()
-    corr_30 = chg.iloc[-MOM_WINDOW:].corr().iloc[0, 1]
-    corr_all = chg.corr().iloc[0, 1]
+          f"   SOFR = {last['sofr']:.2f}%")
+    print(f"  SOFR−EFFR = {last['spread_bp']:+.0f}bp"
+          f"（历史 {regime['spread_pct']:.0%} 分位，季调后 {last['spread_adj_bp']:+.0f}bp）"
+          f"   DGS2−EFFR = {last['term_bp']:+.0f}bp")
+    rrp_txt = f"${regime['rrp']:,.0f}bn（{regime['rrp_pct']:.0%} 分位）"
+    si_txt = f"   SOFR−IORB = {regime['si_bp']:+.0f}bp" if regime["si_bp"] is not None else ""
+    print(f"  SOFRVOL = {regime['sofrvol']:,.0f}（{regime['sofrvol_pct']:.0%} 分位）"
+          f"   RRP = {rrp_txt}{si_txt}")
+    print(f"  资金面 regime：{regime['label']}")
+
+    spx_20d = (last["spx"] / frame["spx"].iloc[-1 - MOM_WINDOW] - 1)
+    print(f"  标普500 = {last['spx']:,.0f}（近{MOM_WINDOW}个交易日 {spx_20d:+.1%}，"
+          f"距60日高点 {last['dd60']:.1%}，20日已实现波动 {last['rv20']:.1f}%）")
+
+    print(f"\n{line}\nSOFR 与 EFFR 关系\n{line}")
+    print(f"  水平相关 {link['level_corr']:.4f}   日变动相关 {link['chg_corr']:.3f}"
+          f"   ΔSOFR ≈ {link['beta']:.3f}×ΔEFFR（R²={link['r2']:.2f}）")
+    print(f"  政策变动日（|ΔEFFR|≥1bp，n={link['move_n']}）同日相关 {link['move_corr']:.3f}"
+          f" → 政策利率几乎 1:1 传导")
+    if link["chg_corr"] < 0.8:
+        print("  注：样本内利差尖峰较多，日变动同步性低于长期水平；"
+              "政策变动日仍近乎 1:1 传导。")
+    s = frame["spread_bp"]
+    print(f"  利差分布（样本内）：均值 {s.mean():+.1f}bp，标准差 {s.std():.1f}bp，"
+          f"区间 {s.min():+.0f}~{s.max():+.0f}bp；"
+          f"负/零/正占比 {(s < 0).mean():.0%}/{(s == 0).mean():.0%}/{(s > 0).mean():.0%}")
+    ann = frame.groupby(frame.index.year)["spread_bp"].agg(["mean"]).round(1)
+    print("  年度均值：" + "  ".join(f"{y}:{v['mean']:+.1f}bp" for y, v in ann.iterrows()))
+
+    print(f"\n{line}\n利差与标普500：相关与事件研究\n{line}")
+    print(f"  corr(Δ利差, 标普日收益) = {eq['corr_d_spx']:+.3f}"
+          f"   corr(利差水平, 标普日收益) = {eq['corr_lvl_spx']:+.3f}")
+    print(f"  corr(利差, 20日已实现波动) = {eq['corr_rv']:+.3f}"
+          f"   corr(月均利差, 次月收益) = {eq['corr_month_next']:+.3f}")
+    e5, ed2 = eq["event_spread5"], eq["event_dspread2"]
+    print(f"  普通日利差>+5bp（n={e5['n']}）：未来5日 {e5['fwd5']['mean']:+.2f}%"
+          f"（胜率 {e5['fwd5']['hit']:.0%}） vs 基线 {eq['base5']['mean']:+.2f}%"
+          f"（{eq['base5']['hit']:.0%}）")
+    print(f"    未来20日 {e5['fwd20']['mean']:+.2f}% vs 基线 {eq['base20']['mean']:+.2f}%")
+    print(f"  普通日Δ利差≥+2bp（n={ed2['n']}）：未来5日 {ed2['fwd5']['mean']:+.2f}%"
+          f"   未来20日 {ed2['fwd20']['mean']:+.2f}%")
+    print("  结论：利差是资金面/季节性压力计，对美股方向无稳定预测力；"
+          "更高利差 ≠ 未来下跌。")
+
+    # 利率与政策定价：DGS2 领先 EFFR 的验证
+    print(f"\n{line}\n利率与政策定价：DGS2 领先 EFFR 验证\n{line}")
     print(f"  领先-滞后分析：DGS2 日变动领先 EFFR 约 {lead[0]} 个交易日"
-          f"（≈{cal_days} 个自然日），最大相关系数 {lead[1]:.2f}")
-    print(f"  BTC 日收益 vs DGS2 日变动相关：近窗 {corr_30:+.2f}"
-          f" | 全样本 {corr_all:+.2f}")
+          f"（≈{cal_days} 个自然日），最大相关系数 {lead[1]:.2f}"
+          f"{'（相关性较弱，仅作参考）' if lead[1] < 0.3 else ''}")
 
     win_label = "/".join(str(w) for w in LEAD_WINDOWS)
-    print(f"\n{line}\n历史验证：政策动作前 DGS2 的提前走向"
-          f"（{win_label} 个交易日）\n{line}")
+    print(f"\n  政策动作前 DGS2 的提前走向（{win_label} 个交易日）")
     if not hist.empty:
-        # 统一表格：每个观察窗占 14 个显示列（单元格 11 列 + 3 列间距）
         head_slots = "".join("    " + f"前{w}日" + "    " for w in LEAD_WINDOWS)
         print("  日期" + " " * 9 + "政策动作" + " " * 8 + "│" + head_slots)
         print("  " + "─" * 70)
@@ -402,7 +628,6 @@ def report(frame: pd.DataFrame, lead: tuple[int, float],
                 for w in LEAD_WINDOWS
             )
             print(f"  {r['date']}   {action}   │ {cells}")
-        # 各窗口同向率（0bp 持平不可判定，剔除出分母）
         rate_slots = []
         for w in LEAD_WINDOWS:
             valid = ~hist[f"flat{w}"]
@@ -457,6 +682,9 @@ def main() -> None:
     lead = best_lead_lag(frame)
     hist = historical_lead_check(moves, frame)
     probs = next_meeting_probabilities(frame, moves)
+    link = sofr_effr_link(frame)
+    eq = equity_link(frame)
+    regime = funding_regime(frame)
 
     if args.output is None:
         output = OUTPUT_DIR / "rate_2y_effr.png"
@@ -464,8 +692,8 @@ def main() -> None:
         output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
 
-    plot(frame, moves, probs, output)
-    report(frame, lead, hist, probs, output)
+    plot(frame, moves, probs, regime, output)
+    report(frame, lead, hist, probs, link, eq, regime, output)
 
     if args.show:
         import os

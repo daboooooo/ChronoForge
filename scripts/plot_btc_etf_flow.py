@@ -43,7 +43,7 @@ OUTPUT_DIR = PROJECT_ROOT / "output"
 
 # ── 常量 ─────────────────────────────────────────────────────────────
 DATASET_BTC_EFFR = "fred_series_EFFR"
-BTC_ENTITY = "CCXT-BINANCE:BTCUSDT:USDT:SPOT"
+BTC_ENTITY = "CCXT-BINANCE:BTCUSDT:SPOT"
 
 # ETF 聚合净流入（全市场汇总）
 ETF_ENTITY = "etf_us_btc_summary_total_net_inflow"
