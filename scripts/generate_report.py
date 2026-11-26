@@ -14,6 +14,7 @@ from __future__ import annotations
 import importlib.util
 import re
 import sys
+from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 from typing import Callable
@@ -127,3 +128,107 @@ def run_chain(
 
 def command_preview(report: str, argv: list[str]) -> str:
     return f"python scripts/{SCRIPT_PATHS[report].name} " + " ".join(argv)
+
+
+@dataclass(frozen=True)
+class ParamSpec:
+    key: str
+    prompt: str
+    hint: str
+    default_fn: Callable[[], str]
+    validate: Callable[[str], str | None]
+
+
+LIQUIDITY_PARAMS: list[ParamSpec] = [
+    ParamSpec("date", "报告日期", "YYYY-MM-DD", _default_us_date, _validate_date),
+]
+
+KLINE_PARAMS: list[ParamSpec] = [
+    ParamSpec("symbols", "标的", "空格分隔多个，留空=全部数据集", lambda: "", _validate_symbols),
+    ParamSpec("limit", "数量上限", "正整数，留空=不设限", lambda: "", _validate_int),
+    ParamSpec("source", "数据源", "如 ccxt / yahoo，留空=全部", lambda: "", lambda _raw: None),
+]
+
+REPORT_PARAMS: dict[str, list[ParamSpec]] = {
+    "liquidity": LIQUIDITY_PARAMS,
+    "kline": KLINE_PARAMS,
+}
+
+MENU_ITEMS: list[tuple[str, str]] = [
+    ("all", "全链路（流动性日报 → K线报告，刷新 regime 联动）"),
+    ("liquidity", "每日流动性简报"),
+    ("kline", "K线技术指标与形态分析报告"),
+]
+
+
+def collect_answers(report: str, input_fn: Callable[[str], str]) -> dict[str, object]:
+    answers: dict[str, object] = {}
+    for spec in REPORT_PARAMS[report]:
+        answers[spec.key] = ask(
+            f"{spec.prompt}（{spec.hint}）", spec.default_fn(), spec.validate, input_fn)
+    if report == "kline":
+        # 回放模式默认关（spec §3：y 开启），不能复用回车=是的 ask_yes。
+        answers["replay"] = input_fn(
+            "使用 ReplayEngine 回放口径? [y/N]: ").strip().lower() == "y"
+    return answers
+
+
+def selection_to_chain_steps(
+    key: str, answers_by_report: dict[str, dict[str, object]]
+) -> list[tuple[str, list[str]]]:
+    reports = ["liquidity", "kline"] if key == "all" else [key]
+    return [(r, build_argv(r, answers_by_report[r])) for r in reports]
+
+
+def _available_items() -> list[tuple[str, str]]:
+    return [
+        (key, label) for key, label in MENU_ITEMS
+        if key == "all" or SCRIPT_PATHS[key].exists()
+    ]
+
+
+def menu_loop() -> int:
+    while True:
+        items = _available_items()
+        print("\nChronoForge 报告生成")
+        for i, (_key, label) in enumerate(items, 1):
+            print(f"  {i}) {label}")
+        print("  q) 退出")
+        choice = input("选择: ").strip()
+        if choice.lower() == "q":
+            return 0
+        if not choice.isdigit() or not (1 <= int(choice) <= len(items)):
+            print("  无效选择，请重试。")
+            continue
+        key = items[int(choice) - 1][0]
+        reports = ["liquidity", "kline"] if key == "all" else [key]
+        answers_by_report = {r: collect_answers(r, input) for r in reports}
+        steps = selection_to_chain_steps(key, answers_by_report)
+        print()
+        for r, argv in steps:
+            print(f"即将执行: {command_preview(r, argv)}")
+        if not ask_yes("确认执行?", input):
+            continue
+        try:
+            code = run_chain(steps, run_report)
+        except Exception as exc:  # 报告脚本自身异常：报告退出码，回菜单
+            print(f"报告脚本异常: {type(exc).__name__}: {exc}")
+            code = 3
+        print(f"\n执行结束，退出码 {code}。")
+        if key == "all" and code == 3:
+            return 3
+
+
+def main() -> int:
+    try:
+        return menu_loop()
+    except KeyboardInterrupt:
+        print("\n已中断。")
+        return 130
+    except EOFError:
+        print()
+        return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

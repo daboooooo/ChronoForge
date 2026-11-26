@@ -125,3 +125,33 @@ def test_chain_single_step_forwards_code() -> None:
 def test_command_preview_renders() -> None:
     text = gr.command_preview("liquidity", ["--date", "2026-11-25"])
     assert text == "python scripts/daily_liquidity_report.py --date 2026-11-25"
+
+
+def test_collect_answers_liquidity(monkeypatch) -> None:
+    inputs = iter(["2026-11-25"])
+    out = gr.collect_answers("liquidity", lambda _p: next(inputs))
+    assert out == {"date": "2026-11-25"}
+
+
+def test_collect_answers_kline_defaults() -> None:
+    inputs = iter(["", "", "", ""])
+    out = gr.collect_answers("kline", lambda _p: next(inputs))
+    assert out == {"symbols": "", "limit": "", "source": "", "replay": False}
+
+
+def test_collect_answers_kline_overrides() -> None:
+    inputs = iter(["BTCUSDT ETHUSDT", "30", "ccxt", "y"])
+    out = gr.collect_answers("kline", lambda _p: next(inputs))
+    assert out == {"symbols": "BTCUSDT ETHUSDT", "limit": "30",
+                   "source": "ccxt", "replay": True}
+
+
+def test_selection_to_chain_steps() -> None:
+    steps = gr.selection_to_chain_steps("all", {
+        "liquidity": {"date": "2026-11-25"},
+        "kline": {"symbols": "BTCUSDT", "limit": "", "source": "", "replay": False},
+    })
+    assert steps == [
+        ("liquidity", ["--date", "2026-11-25"]),
+        ("kline", ["--symbol", "BTCUSDT"]),
+    ]
