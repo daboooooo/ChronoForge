@@ -418,7 +418,8 @@ def _known_event_line(
     )
     return (
         f"⑤ 下一次已知事件：{events_part}"
-        f"H.4.1 {next_h41.isoformat()}（周四 16:30 ET）；"
+        f"H.4.1 {next_h41.isoformat()}（周四 16:30 ET；遇联邦假日顺延，"
+        "以美联储公告为准）；"
         "DTS 每交易日 16:00 ET（覆盖前一交易日）；"
         f"税期参考日 {_date(stats.get('next_tax_ref'))}"
         "（读 config/tga/calendar.yaml，已按联邦工作日顺延）；"
@@ -675,6 +676,59 @@ def _gap_bullets(facts: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _rates_bullets(facts: dict[str, Any]) -> list[str]:
+    """利率与政策定价（移植 plot_rates_2y_effr.py 的读数）。"""
+    rates = facts.get("charts", {}).get("rates") or {}
+    if not rates.get("t"):
+        return []
+    probs = rates.get("probs") or {}
+    spread_series = rates.get("spread") or []
+    spread = spread_series[-1] if spread_series else None
+    spread_text = "缺失" if spread is None else f"{float(spread):+.2f}%"
+    bullets = [
+        f"DGS2（2Y）{_num(rates['dgs2'][-1])}%、EFFR {_num((rates.get('effr') or [None])[-1])}%、"
+        f"利差 {spread_text}（{_date(rates['t'][-1])}）"
+    ]
+    if probs:
+        bullets.append(
+            f"下次议息概率（启发式软投票，非利率期货隐含）：按兵不动 {probs['hold']:.0%} / "
+            f"加息 {probs['hike']:.0%} / 降息 {probs['cut']:.0%}"
+            f"（信号 {_signed(probs.get('signal_bp'), 0, 'bp')} = "
+            f"近 30 日 {_signed(probs.get('s_mom_bp'), 0, 'bp')} 与 "
+            f"未兑现 {_signed(probs.get('s_gap_bp'), 0, 'bp')} 的均值）"
+        )
+    else:
+        bullets.append("议息概率不可用：DGS2 样本不足 30 个交易日。")
+    return bullets
+
+
+def _etf_flow_bullets(facts: dict[str, Any]) -> list[str]:
+    """BTC 与 ETF 资金流（移植 plot_btc_etf_flow.py 的读数）。"""
+    etf = facts.get("charts", {}).get("etf_flow") or {}
+    if not etf.get("t"):
+        return []
+    st = etf.get("stats") or {}
+    flow = etf.get("flow_b") or []
+    btc = etf.get("btc") or []
+    corr30 = st.get("corr_30d")
+    inflow_pct = st.get("inflow_pct")
+    pct_text = "缺失" if inflow_pct is None else f"{float(inflow_pct):.1f}%"
+    bullets = [
+        f"BTC {_num(btc[-1], 0)} USD（{_date(etf['t'][-1])}）；"
+        f"当日 ETF 净流入 {_signed(flow[-1] if flow else None, 2)}；"
+        f"ETF 自 {st.get('since_inception_start') or '缺失'} 起累计 "
+        f"{_signed(st.get('since_inception_b'), 2)}，"
+        f"净流入日占比 {pct_text}"
+    ]
+    corr_text = f"{corr30:+.2f}" if corr30 is not None else "缺失"
+    bullets.append(
+        f"BTC 日收益 vs ETF 净流入相关：近 30 日 {corr_text}"
+        f"（全样本 {st.get('corr_all') if st.get('corr_all') is not None else '缺失'}）；"
+        "持续净流入支撑价格，大规模净流出往往伴随回调。"
+    )
+    return bullets
+
+
 def build_narrative(facts: dict[str, Any]) -> dict[str, Any]:
     reserve = _reserve_bullets(facts)
     pool = _pool_bullets(facts)
@@ -695,19 +749,27 @@ def build_narrative(facts: dict[str, Any]) -> dict[str, Any]:
         if facts.get("charts", {}).get("three_pool", {}).get("onrrp_zero")
         else "三池结构"
     )
+    rates_bullets = _rates_bullets(facts)
+    etf_bullets = _etf_flow_bullets(facts)
     sections = [
         {"title": "水位与变化", "bullets": _reserve_bullets(facts)},
         {"title": pool_title, "bullets": _pool_bullets(facts)},
         {"title": "因果链：准备金变动归因", "bullets": _causal_bullets(facts)},
         {"title": "资金面与边际工具", "bullets": _funding_bullets(facts)},
         {"title": "市场读数（外围）", "bullets": _market_bullets(facts)},
+    ]
+    if rates_bullets:
+        sections.append({"title": "利率与政策定价", "bullets": rates_bullets})
+    if etf_bullets:
+        sections.append({"title": "BTC 与 ETF 资金流", "bullets": etf_bullets})
+    sections.extend([
         {"title": "风险规则（2 年回测）", "bullets": _rule_bullets(facts)},
         {"title": "昨日计分卡（可结算）", "bullets": _scorecard_bullets(facts)},
         {"title": "今日判断（明日结算）", "bullets": _judgment_bullets(facts)},
         {"title": "前瞻（五段式）", "bullets": _outlook_bullets(facts)},
         {"title": "昨日对比与新颖度", "bullets": novelty},
         {"title": "数据缺口与新鲜度", "bullets": _gap_bullets(facts)},
-    ]
+    ])
     return {
         "mode": "template",
         "data_cutoff_line": _data_cutoff_line(facts),

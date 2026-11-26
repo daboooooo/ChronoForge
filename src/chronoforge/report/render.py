@@ -10,11 +10,13 @@ from __future__ import annotations
 
 import html
 import json
+import re
 from datetime import date
 from typing import Any, cast
 
 from chronoforge.report.freshness import GAP_CATEGORY_LABEL
 from chronoforge.report.session import weekday_cn
+from chronoforge.report.tga_sections import scenario_label
 
 # ── 格式化 ────────────────────────────────────────────────────────
 
@@ -175,6 +177,7 @@ def render_markdown(
         lines.extend(f"- {line}" for line in section["bullets"])
         lines.append("")
     lines.extend(_rules_md(facts))
+    lines.extend(_tga_md(facts))
     lines.append("## 新鲜度矩阵")
     lines.append("")
     lines.append("| 序列 | 分组 | 矩阵下限 | 实际 as-of | 状态 | 说明 |")
@@ -236,7 +239,7 @@ font-size:13px;-webkit-font-smoothing:antialiased}
 body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:-1;
 background:radial-gradient(900px 420px at 12% -10%,rgba(61,155,255,.10),transparent 60%),
 radial-gradient(760px 380px at 88% -8%,rgba(34,211,238,.06),transparent 60%)}
-.wrap{max-width:1280px;margin:0 auto;padding:22px 22px 56px}
+.wrap{max-width:1440px;margin:0 auto;padding:22px 22px 56px}
 .brand{font-family:var(--mono);font-size:10px;letter-spacing:.18em;text-transform:uppercase;
 color:var(--muted);display:flex;align-items:center;gap:9px}
 .dot{width:6px;height:6px;border-radius:50%;background:var(--green);box-shadow:0 0 10px var(--green)}
@@ -266,7 +269,7 @@ background:rgba(245,197,66,.06);border-radius:6px}
 .kpi.ok{border-color:rgba(61,220,151,.24)}.kpi.ok .v{color:var(--green)}
 h2{font-size:14px;color:var(--bright);margin:26px 0 10px;padding-bottom:7px;
 border-bottom:1px solid var(--line);font-weight:600}
-.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px}
+.grid{display:grid;grid-template-columns:1fr;gap:13px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:12px 14px}
 .card.wide{grid-column:1 / -1}
 .card h3{font-size:12px;margin:0 0 8px;color:#b9cbe2;font-weight:500}
@@ -274,9 +277,32 @@ border-bottom:1px solid var(--line);font-weight:600}
 .chart.empty{display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12px;
 border:1px dashed var(--line2);border-radius:5px;padding:0 12px;text-align:center;line-height:1.6}
 .chart-note{margin:7px 2px 0;color:#8fa3bd;font-size:11.5px;line-height:1.65}
-.sect{background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:13px 16px;margin-bottom:11px}
-.sect h3{font-size:12px;margin:0 0 7px;color:var(--bright);font-weight:600}
-.sect ul{margin:0;padding-left:17px;line-height:1.75;color:#b8c7db}
+.sect{--accent:var(--blue);background:var(--panel);border:1px solid var(--line);
+border-left:3px solid var(--accent);border-radius:7px;padding:13px 16px;margin-bottom:11px}
+.sect.tone-blue{--accent:var(--blue)}.sect.tone-green{--accent:var(--green)}
+.sect.tone-orange{--accent:var(--orange)}.sect.tone-purple{--accent:var(--purple)}
+.sect.tone-cyan{--accent:var(--cyan)}.sect.tone-yellow{--accent:var(--yellow)}
+.sect.tone-red{--accent:var(--red)}.sect.tone-grey{--accent:var(--muted)}
+.sect h3{display:flex;align-items:center;gap:8px;font-size:12.5px;margin:0 0 7px;
+color:var(--accent);font-weight:600}
+.sect h3::before{content:"";width:6px;height:6px;border-radius:50%;flex:0 0 auto;
+background:var(--accent);box-shadow:0 0 8px var(--accent)}
+.sect-lead{margin:2px 0 0;padding:8px 11px;border-left:2px solid var(--accent);
+border-radius:4px;background:rgba(255,255,255,.025);color:var(--bright);
+font-size:12.5px;line-height:1.75}
+.sect ul{list-style:none;margin:8px 0 0;padding:0;line-height:1.75;color:#b8c7db}
+.sect li{position:relative;margin:7px 0;padding-left:14px}
+.sect li::before{content:"";position:absolute;left:0;top:.7em;width:5px;height:5px;
+border-radius:50%;background:var(--accent);opacity:.65}
+.sect .lead-k{color:var(--bright);font-weight:600}
+.sect .num{font-family:var(--mono);font-size:11px;color:var(--bright);
+background:rgba(255,255,255,.035);padding:0 3px;border-radius:2px}
+.sect-more{margin-top:8px}
+.sect-more summary{cursor:pointer;color:var(--muted);font-size:11px;padding:3px 0;
+list-style:none}
+.sect-more summary::-webkit-details-marker{display:none}
+.sect-more summary::before{content:"▸ ";color:var(--accent)}
+.sect-more[open] summary::before{content:"▾ "}
 table{width:100%;border-collapse:collapse;font-size:11.5px}
 th,td{text-align:left;padding:7px 9px;border-bottom:1px solid var(--line)}
 th{color:var(--muted);font-weight:500;font-size:10.5px;letter-spacing:.04em}
@@ -285,6 +311,19 @@ tr.missing td{background:rgba(255,92,92,.055)}
 .st{font-family:var(--mono);font-size:10px}
 .st.ok{color:var(--green)}.st.warn{color:var(--yellow)}.st.danger{color:var(--red)}
 .muted{color:var(--muted)}
+.rule-badge{display:inline-block;margin-right:5px;padding:1px 6px;border-radius:3px;
+font-family:var(--mono);font-size:10px;line-height:1.5;white-space:nowrap;
+border:1px solid var(--line2);color:var(--muted)}
+.rule-badge.event{color:var(--blue);border-color:rgba(61,155,255,.35);background:rgba(61,155,255,.08)}
+.rule-badge.background{color:var(--muted);background:rgba(123,140,164,.06)}
+.rule-badge.ok{color:var(--green);border-color:rgba(61,220,151,.35);background:rgba(61,220,151,.07)}
+.rule-badge.warn{color:var(--yellow);border-color:rgba(245,197,66,.35);background:rgba(245,197,66,.08)}
+.rule-badge.danger{color:var(--red);border-color:rgba(255,92,92,.4);background:rgba(255,92,92,.09)}
+tr.rule-warn td{background:rgba(245,197,66,.055)}
+tr.rule-danger td{background:rgba(255,92,92,.065)}
+tr.rule-warn td:first-child,tr.rule-danger td:first-child{color:var(--bright);font-weight:600}
+.rule-detail{margin-top:2px;font-size:10.5px;line-height:1.45}
+.rule-legend{margin-top:8px;font-size:10.5px;line-height:1.9}
 footer{margin-top:34px;padding-top:14px;border-top:1px solid var(--line);color:var(--muted);font-size:11px;line-height:1.8}
 @media(max-width:900px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
 .grid{grid-template-columns:1fr}.card.wide{grid-column:auto}table{display:block;overflow-x:auto}}
@@ -339,26 +378,38 @@ _JS_CHARTS = r"""
     if(p.bands&&p.bands.p20&&p.bands.p20.length){
       const bw=p.bands.p80.map((x,i)=>Math.round((x-p.bands.p20[i])*1000)/1000);
       series.push({name:"P20",type:"line",stack:"band",showSymbol:false,silent:true,
-        lineStyle:{opacity:0},areaStyle:{color:"rgba(61,155,255,.06)"},
+        lineStyle:{opacity:0},itemStyle:{color:C.blue},
+        areaStyle:{color:"rgba(61,155,255,.06)"},
         data:pairs(p.bands.t,p.bands.p20)});
       series.push({name:"P80-P20",type:"line",stack:"band",showSymbol:false,silent:true,
-        lineStyle:{opacity:0},areaStyle:{color:"rgba(61,155,255,.06)"},
+        lineStyle:{opacity:0},itemStyle:{color:C.blue},
+        areaStyle:{color:"rgba(61,155,255,.06)"},
         data:pairs(p.bands.t,bw)});
       series.push({name:"P50（滚动 5 年）",type:"line",showSymbol:false,silent:true,
-        lineStyle:{color:C.grey,width:1,type:"dashed"},data:pairs(p.bands.t,p.bands.p50)});
+        lineStyle:{color:C.grey,width:1,type:"dashed"},itemStyle:{color:C.grey},
+        data:pairs(p.bands.t,p.bands.p50)});
     }
-    const line={name:"准备金",type:"line",showSymbol:false,lineStyle:{color:C.blue,width:1.4},
+    const line={name:"准备金",type:"line",showSymbol:false,
+      lineStyle:{color:C.blue,width:1.4},itemStyle:{color:C.blue},
       areaStyle:{color:"rgba(61,155,255,.13)"},data:pairs(p.t,p.v),
-      markLine:{silent:true,symbol:"none",label:{color:"#8fa3bd",fontSize:10,formatter:a=>a.value+" T"},
-        data:[{yAxis:p.thresholds[0],lineStyle:{color:C.red,type:"dashed"}},
-              {yAxis:p.thresholds[1],lineStyle:{color:C.yellow,type:"dashed"}}]}};
+      markLine:{silent:true,symbol:"none",
+        label:{fontSize:10,formatter:a=>a.value+" T",position:"insideEndTop"},
+        data:[{yAxis:p.thresholds[0],lineStyle:{color:C.red,type:"dashed"},
+               label:{color:C.red,position:"insideStartTop"}},
+              {yAxis:p.thresholds[1],lineStyle:{color:C.yellow,type:"dashed"},
+               label:{color:C.yellow,position:"insideEndTop"}}]}};
     if(p.turning){
       line.markPoint={symbol:"circle",symbolSize:7,itemStyle:{color:C.yellow},
-        label:{show:true,position:"top",color:C.yellow,fontSize:10,formatter:p.turning.label},
+        label:{show:true,position:"left",distance:7,color:C.yellow,fontSize:10,
+               backgroundColor:"rgba(11,14,20,.85)",padding:[2,4],borderRadius:3,
+               formatter:p.turning.label},
         data:[{coord:[p.turning.t,p.turning.v]}]};
     }
     series.push(line);
-    init("chart-reserve",base({legend:{show:false},yAxis:yVal({name:"T"}),series:series}));
+    init("chart-reserve",base({legend:{show:false},
+      yAxis:yVal({name:"T",axisLabel:{color:C.blue,fontSize:10},
+                  nameTextStyle:{color:C.blue,fontSize:10}}),
+      series:series}));
   }
   // 2) 两池/三池结构：ON RRP 归零标注
   if(c.three_pool&&c.three_pool.t.length){
@@ -369,13 +420,17 @@ _JS_CHARTS = r"""
     if(p.onrrp_zero) marks.push({yAxis:0,lineStyle:{color:C.cyan,type:"dotted"},
       label:{show:true,formatter:"ON RRP = 0",color:C.cyan,fontSize:10,position:"insideEndTop"}});
     const series=[
-      {name:"准备金",type:"line",showSymbol:false,lineStyle:{color:C.green,width:1.4},
+      {name:"准备金",type:"line",showSymbol:false,
+       lineStyle:{color:C.green,width:1.4},itemStyle:{color:C.green},
        areaStyle:{color:"rgba(61,220,151,.10)"},data:pairs(p.t,p.reserve),
        markLine:marks.length?{silent:true,symbol:"none",data:marks}:undefined},
-      {name:"TGA",type:"line",showSymbol:false,lineStyle:{color:C.orange,width:1.4},data:pairs(p.t,p.tga)}
+      {name:"TGA",type:"line",showSymbol:false,
+       lineStyle:{color:C.orange,width:1.4},itemStyle:{color:C.orange},
+       data:pairs(p.t,p.tga)}
     ];
     if(!p.onrrp_zero) series.push({name:"ON RRP",type:"line",showSymbol:false,
-      lineStyle:{color:C.cyan,width:1.2},data:pairs(p.t,p.onrrp)});
+      lineStyle:{color:C.cyan,width:1.2},itemStyle:{color:C.cyan},
+      data:pairs(p.t,p.onrrp)});
     init("chart-pool",base({yAxis:yVal({name:"T",min:0}),series:series}));
   }
   // 3) 周度分解（RRP 归零时不再占一根恒零柱子）
@@ -397,32 +452,41 @@ _JS_CHARTS = r"""
     const th=f.thresholds||{};
     const spreadMarks=[];
     if(th.spread_warn!=null) spreadMarks.push({yAxis:th.spread_warn,
-      lineStyle:{color:C.yellow,type:"dashed"},label:{formatter:"12 bp"}});
+      lineStyle:{color:C.yellow,type:"dashed"},
+      label:{formatter:"12 bp",color:C.yellow,position:"insideEndTop"}});
     if(th.spread_danger!=null) spreadMarks.push({yAxis:th.spread_danger,
-      lineStyle:{color:C.red,type:"dashed"},label:{formatter:"17 bp"}});
+      lineStyle:{color:C.red,type:"dashed"},
+      label:{formatter:"17 bp",color:C.red,position:"insideEndTop"}});
     const srfMarks=[];
     if(th.srf_warn!=null) srfMarks.push({yAxis:th.srf_warn,
       lineStyle:{color:C.orange,type:"dashed"},
-      label:{formatter:"SRF 3 B",position:"insideEndTop"}});
+      label:{formatter:"SRF 3 B",color:C.orange,position:"insideEndTop"}});
     const spread={name:"SOFR-EFFR (bp)",type:"line",showSymbol:false,
-      lineStyle:{color:C.blue,width:1.5},areaStyle:{color:"rgba(61,155,255,.12)"},
+      lineStyle:{color:C.blue,width:1.5},itemStyle:{color:C.blue},
+      areaStyle:{color:"rgba(61,155,255,.12)"},
       data:pairs(f.t,f.spread),
       markLine:spreadMarks.length?{silent:true,symbol:"none",
-        label:{color:"#8fa3bd",fontSize:9},data:spreadMarks}:undefined};
+        label:{fontSize:9},data:spreadMarks}:undefined};
     const srf={name:"SRF 用量 (B)",type:"line",yAxisIndex:1,showSymbol:false,
-      lineStyle:{color:C.orange,width:1.4},data:pairs(f.srf_t,f.srf),
+      lineStyle:{color:C.orange,width:1.4},itemStyle:{color:C.orange},
+      data:pairs(f.srf_t,f.srf),
       markLine:srfMarks.length?{silent:true,symbol:"none",
-        label:{color:C.orange,fontSize:9},data:srfMarks}:undefined};
+        label:{fontSize:9},data:srfMarks}:undefined};
     const series=[spread,srf];
     if(f.coincident&&f.coincident.length){
       const byDay={};
       f.srf_t.forEach((d,i)=>{byDay[d]=f.srf[i];});
-      series.push({name:"同日 spread≥12bp 且有 SRF",type:"scatter",yAxisIndex:1,
+      series.push({name:"同日 spread≥12bp & SRF",type:"scatter",yAxisIndex:1,
         symbolSize:7,itemStyle:{color:C.red},
         data:f.coincident.map(d=>[d,byDay[d]||0])});
     }
     init("chart-funding",base({
-      yAxis:[yVal({name:"bp"}),yVal({name:"B",position:"right",splitLine:{show:false}})],
+      legend:{top:0,right:18,itemGap:6,itemWidth:10,itemHeight:7,icon:"roundRect",
+        textStyle:{color:"#8fa3bd",fontSize:9}},
+      yAxis:[yVal({name:"bp",axisLabel:{color:C.blue,fontSize:10},
+                   nameTextStyle:{color:C.blue,fontSize:10}}),
+             yVal({position:"right",splitLine:{show:false},
+                   axisLabel:{color:C.orange,fontSize:10}})],
       series:series
     }));
   }
@@ -430,23 +494,114 @@ _JS_CHARTS = r"""
   if(c.tga_daily&&c.tga_daily.t.length){
     const g=c.tga_daily;
     const f=c.tga_forecast||{scenarios:{}}, colors={base:C.purple,liquidity_easing:C.green,liquidity_tightening:C.red};
+    const scNames={base:"基准",liquidity_easing:"宽松",liquidity_tightening:"收紧"};
     const marks=(g.tax_dates||[]).map(d=>({xAxis:d,
-      lineStyle:{color:"rgba(245,197,66,.22)",width:1}}));
+      lineStyle:{color:"rgba(245,197,66,.22)",width:1},label:{show:false}}));
     if(g.next_tax) marks.push({xAxis:g.next_tax,lineStyle:{color:C.yellow,type:"dashed"},
       label:{show:true,formatter:"下一税期",color:C.yellow,fontSize:10}});
     if(g.forecast_origin) marks.push({xAxis:g.forecast_origin,
       lineStyle:{color:C.grey,type:"dotted"},
       label:{show:true,formatter:"预测起点",color:"#8fa3bd",fontSize:9}});
     const series=[{name:"TGA 实际",type:"line",showSymbol:false,
-      lineStyle:{color:C.cyan,width:1.4},areaStyle:{color:"rgba(34,211,238,.10)"},
+      lineStyle:{color:C.cyan,width:1.4},itemStyle:{color:C.cyan},
+      areaStyle:{color:"rgba(34,211,238,.10)"},
       data:pairs(g.t,g.v),
       markLine:marks.length?{silent:true,symbol:"none",data:marks}:undefined}];
     Object.keys(f.scenarios||{}).forEach((name)=>{
       const s=f.scenarios[name];
-      series.push({name:"预测:"+name,type:"line",showSymbol:false,lineStyle:{color:colors[name]||C.grey,width:1.2,type:"dashed"},
+      series.push({name:"预测:"+(scNames[name]||name),type:"line",showSymbol:false,
+        lineStyle:{color:colors[name]||C.grey,width:1.2,type:"dashed"},
+        itemStyle:{color:colors[name]||C.grey},
         data:pairs(s.t,s.v)});
     });
-    init("chart-tga",base({yAxis:yVal({name:"B"}),series:series}));
+    init("chart-tga",base({
+      yAxis:yVal({name:"B",axisLabel:{color:C.cyan,fontSize:10},
+                  nameTextStyle:{color:C.cyan,fontSize:10}}),
+      series:series}));
+  }
+  // 6) 利率与政策定价：DGS2/EFFR/BTC（上格）+ 利差（下格）
+  if(c.rates&&c.rates.t&&c.rates.t.length){
+    const r=c.rates;
+    // 两格共用同一时间范围，避免上下 x 轴错位
+    const span=[].concat(r.t,r.spread_t).filter(Boolean).sort();
+    const t0=span[0],t1=span[span.length-1];
+    const series=[
+      {name:"2Y DGS2（市场定价）",type:"line",showSymbol:false,xAxisIndex:0,yAxisIndex:0,
+        lineStyle:{color:"#eaf2ff",width:1.4},itemStyle:{color:"#eaf2ff"},
+        data:pairs(r.t,r.dgs2)},
+      {name:"EFFR（美联储）",type:"line",showSymbol:false,xAxisIndex:0,yAxisIndex:0,
+        lineStyle:{color:C.blue,width:1.4},itemStyle:{color:C.blue},
+        data:pairs(r.t,r.effr)},
+      {name:"BTC（右轴 USD）",type:"line",showSymbol:false,xAxisIndex:0,yAxisIndex:1,
+        lineStyle:{color:C.orange,width:1.2},itemStyle:{color:C.orange},
+        data:pairs(r.t,r.btc)},
+      {name:"利差 DGS2−EFFR (%)",type:"line",showSymbol:false,xAxisIndex:1,yAxisIndex:2,
+        lineStyle:{color:C.purple,width:1.1},itemStyle:{color:C.purple},
+        areaStyle:{color:"rgba(167,139,250,.12)"},
+        data:pairs(r.spread_t,r.spread)}
+    ];
+    init("chart-rates",base({
+      grid:[{left:52,right:64,top:30,height:"50%"},{left:52,right:64,top:"70%",height:"20%"}],
+      xAxis:[xTime({gridIndex:0,min:t0,max:t1}),xTime({gridIndex:1,min:t0,max:t1})],
+      axisPointer:{link:[{xAxisIndex:"all"}]},
+      yAxis:[yVal({name:"%",gridIndex:0}),
+             yVal({gridIndex:0,position:"right",splitLine:{show:false},
+                   axisLabel:{color:C.orange,fontSize:10}}),
+             yVal({name:"%",gridIndex:1,
+                   axisLabel:{color:C.purple,fontSize:10},
+                   nameTextStyle:{color:C.purple,fontSize:10}})],
+      series:series}));
+  }
+  // 7) BTC 与 ETF 资金流：BTC 价格（上格）+ 每日净流入柱与累计线（下格）
+  if(c.etf_flow&&c.etf_flow.t&&c.etf_flow.t.length){
+    const e=c.etf_flow;
+    // 两格共用同一时间范围与左右留白，保证上下坐标严格对齐
+    const span=[].concat(e.t,e.flow_t,e.cum_t).filter(Boolean).sort();
+    const t0=span[0],t1=span[span.length-1];
+    // 极端单日流入/流出背景带（阈值与 plot_btc_etf_flow.py 一致：+0.9 B / -0.6 B）
+    const IN_TH=0.9, OUT_TH=-0.6, bands=[];
+    e.flow_b.forEach(function(v,i){
+      if(v>=IN_TH||v<=OUT_TH){
+        // 与 ECharts 时间轴一致：按本地时区解析 YYYY-MM-DD，避免背景带偏移
+        const p=e.flow_t[i].split("-").map(Number);
+        bands.push([
+          {xAxis:new Date(p[0],p[1]-1,p[2]).getTime(),
+           itemStyle:{color:v>=IN_TH?"rgba(255,215,0,.16)":"rgba(255,107,107,.16)"}},
+          {xAxis:new Date(p[0],p[1]-1,p[2]+1).getTime()}
+        ]);
+      }
+    });
+    const bandOpt=bands.length?{silent:true,data:bands}:undefined;
+    const series=[
+      {name:"BTC 收盘价",type:"line",showSymbol:false,xAxisIndex:0,yAxisIndex:0,
+        lineStyle:{color:C.orange,width:1.4},itemStyle:{color:C.orange},
+        areaStyle:{color:"rgba(247,147,26,.10)"},data:pairs(e.t,e.btc),
+        markArea:bandOpt},
+      {name:"ETF 日净流入 (B)",type:"bar",xAxisIndex:1,yAxisIndex:1,barMaxWidth:6,
+        itemStyle:{color:C.green},
+        data:pairs(e.flow_t,e.flow_b).map(function(p){
+          return {value:p,itemStyle:{color:(p[1]||0)>=0?"rgba(61,220,151,.8)":"rgba(255,92,92,.8)"}};
+        }),
+        markArea:bandOpt,
+        markLine:(e.flow_t&&e.flow_t.length)?{silent:true,symbol:"none",
+          data:[{xAxis:e.flow_t[0],lineStyle:{color:C.grey,type:"dotted"},
+                 label:{show:true,formatter:"ETF 数据起点",color:"#8fa3bd",fontSize:9}}]}:undefined},
+      {name:"累计净流入 (B)",type:"line",showSymbol:false,xAxisIndex:1,yAxisIndex:2,
+        lineStyle:{color:C.purple,width:1.2},itemStyle:{color:C.purple},
+        data:pairs(e.cum_t,e.cum_b)}
+    ];
+    init("chart-etf",base({
+      grid:[{left:72,right:56,top:30,height:"46%"},{left:72,right:56,top:"62%",height:"26%"}],
+      xAxis:[xTime({gridIndex:0,min:t0,max:t1}),xTime({gridIndex:1,min:t0,max:t1})],
+      axisPointer:{link:[{xAxisIndex:"all"}]},
+      yAxis:[yVal({name:"USD",gridIndex:0,
+                   axisLabel:{color:C.orange,fontSize:10},
+                   nameTextStyle:{color:C.orange,fontSize:10}}),
+             yVal({name:"B",gridIndex:1}),
+             yVal({name:"B",gridIndex:1,position:"right",splitLine:{show:false},
+                   axisLabel:{color:C.purple,fontSize:10},
+                   nameTextStyle:{color:C.purple,fontSize:10}})],
+      series:series}));
   }
 })();
 """
@@ -584,6 +739,20 @@ def _rules_md(facts: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _rule_status(row: dict[str, Any]) -> tuple[str, str]:
+    """当前状态 → (着色 tone, 状态标签)。背景规则只表示结构状态，不当作警报。"""
+    cur = row.get("current") or {}
+    if cur.get("value") in (None, "", "缺失"):
+        return "muted", "缺失"
+    if cur.get("active"):
+        if row.get("kind") == "event":
+            return "danger", "已触发"
+        return "warn", "状态成立"
+    if row.get("kind") == "event":
+        return "ok", "未触发"
+    return "muted", "未生效"
+
+
 def _rules_html(facts: dict[str, Any]) -> str:
     rules = facts.get("rules", {})
     rows = rules.get("rows", [])
@@ -591,33 +760,371 @@ def _rules_html(facts: dict[str, Any]) -> str:
         return '<div class="card muted">规则回测不可用（数据链路缺口）。</div>'
     body: list[str] = []
     for row in rows:
-        kind = "事件" if row.get("kind") == "event" else "背景"
-        tone = "danger" if row.get("current", {}).get("active") and row.get("kind") == "event" else ""
-        body.append(
-            f"<tr><td>{_esc(row.get('label'))}</td><td>{kind}</td>"
-            f"<td class=\"muted\">{_esc(row.get('condition'))}</td>"
-            f"<td class=\"st\">{_esc(_rule_frequency(row))}</td>"
-            f"<td class=\"muted\">{_esc(_rule_corroboration(row))}</td>"
-            f"<td><span class=\"st {tone}\">{_esc(_rule_current(row))}</span></td></tr>"
+        cur = row.get("current") or {}
+        is_event = row.get("kind") == "event"
+        tone, status = _rule_status(row)
+        row_cls = {"danger": ' class="rule-danger"', "warn": ' class="rule-warn"'}.get(tone, "")
+        type_cls = "event" if is_event else "background"
+        type_label = "事件" if is_event else "背景"
+        value = cur.get("value") or "缺失"
+        value_html = (
+            "" if value == "缺失"
+            else f'<span class="st {tone}">{_esc(value)}</span>'
         )
+        detail = cur.get("detail") or ""
+        detail_html = (
+            f'<div class="rule-detail muted">{_esc(detail)}</div>' if detail else ""
+        )
+        body.append(
+            f"<tr{row_cls}><td>{_esc(row.get('label'))}</td>"
+            f'<td><span class="rule-badge {type_cls}">{type_label}</span></td>'
+            f'<td class="muted">{_esc(row.get("condition"))}</td>'
+            f'<td class="st">{_esc(_rule_frequency(row))}</td>'
+            f'<td class="muted">{_esc(_rule_corroboration(row))}</td>'
+            f'<td><span class="rule-badge {tone}">{status}</span>{value_html}'
+            f"{detail_html}</td></tr>"
+        )
+    years = rules.get("window_years", 2)
     return (
         f'<div class="card"><div class="sect" style="border:0;padding:0;background:transparent">'
-        f"<span class=\"muted\">回测窗口近 {rules.get('window_years', 2)} 年；"
+        f"<span class=\"muted\">回测窗口近 {years} 年；"
         f"数据截至 {_esc(rules.get('asof') or '缺失')}。频率过高的规则只在状态转换时提示。</span>"
         f'</div><table><thead><tr><th>规则</th><th>类型</th><th>触发条件</th>'
-        f"<th>近两年触发</th><th>区分度（触发时对应 / 基础）</th><th>当前</th>"
-        f'</tr></thead><tbody>{"".join(body)}</tbody></table></div>'
+        f"<th>近 {years} 年触发</th><th>区分度（触发时对应 / 基础）</th><th>当前</th>"
+        f'</tr></thead><tbody>{"".join(body)}</tbody></table>'
+        '<div class="rule-legend muted">'
+        '<span class="rule-badge danger">已触发</span>事件规则当前触发；'
+        '<span class="rule-badge warn">状态成立</span>背景状态当前生效；'
+        '<span class="rule-badge ok">未触发</span>事件规则当前未触发；'
+        '<span class="rule-badge background">背景</span>状态型规则，不单独构成警报。'
+        "</div></div>"
     )
+
+
+_STATUS_TONE = {
+    "紧张区": "danger", "预警区": "warn", "充裕区": "ok",
+    "正常": "ok", "缺失": "background", "滞后": "warn",
+    "已触发": "danger", "未触发": "ok", "状态成立": "warn",
+    "已验证": "ok", "已证伪": "danger", "未到期": "background",
+}
+_SECTION_TONES = (
+    ("数据缺口", "red"), ("风险规则", "yellow"), ("资金面", "cyan"),
+    ("两池", "green"), ("水位", "blue"), ("因果", "purple"),
+    ("利率", "orange"), ("BTC", "orange"), ("市场", "grey"),
+    ("前瞻", "purple"), ("计分卡", "blue"), ("判断", "blue"),
+    ("对比", "grey"),
+)
+_SECTION_TAG_RE = re.compile(
+    r"［([^］]+)］|(状态成立|已触发|未触发|未到期|已验证|已证伪|"
+    r"紧张区|预警区|充裕区|正常|缺失|滞后)"
+)
+_NUM_UNIT_RE = re.compile(
+    r"(?<![\w.])([+\-−]?\d[\d,]*(?:\.\d+)?)(\s*)"
+    r"(万亿美元|亿美元|USD|bp|T|B|%|条|个|项|天|周|次|年|日)"
+)
+_LEAD_RE = re.compile(r"^([^：:；;。]{1,20})[：:]")
+
+
+def _tag_repl(match: re.Match[str]) -> str:
+    label = match.group(1) or match.group(2) or ""
+    tone = _STATUS_TONE.get(label, "background")
+    return f'<span class="rule-badge {tone}">{label}</span>'
+
+
+def _num_repl(match: re.Match[str]) -> str:
+    return (
+        f'<span class="num">{match.group(1)}{match.group(2)}'
+        f"{match.group(3)}</span>"
+    )
+
+
+def _inline_rich(text: str) -> str:
+    """转义后给状态词加彩色徽标、给带单位的数字加等宽高亮。"""
+    escaped = html.escape(str(text))
+    escaped = _SECTION_TAG_RE.sub(_tag_repl, escaped)
+    return _NUM_UNIT_RE.sub(_num_repl, escaped)
+
+
+def _rich_text(text: str) -> str:
+    raw = str(text)
+    match = _LEAD_RE.match(raw)
+    # 只对以中文标签开头的短前缀加粗；CCXT/YAHOO 等数据集 ID 不加粗
+    if match and re.search(r"[\u4e00-\u9fff]", match.group(1)):
+        end = match.end()
+        return (
+            f'<strong class="lead-k">{_inline_rich(raw[:end])}</strong>'
+            f"{_inline_rich(raw[end:])}"
+        )
+    return _inline_rich(raw)
+
+
+def _section_tone(title: str) -> str:
+    for keyword, tone in _SECTION_TONES:
+        if keyword in title:
+            return tone
+    return "blue"
 
 
 def _sections_html(narrative: dict[str, Any]) -> str:
     blocks: list[str] = []
     for section in narrative["sections"]:
-        items = "".join(f"<li>{_esc(line)}</li>" for line in section["bullets"])
+        bullets = [str(b) for b in section.get("bullets", [])]
+        if not bullets:
+            continue
+        title = str(section["title"])
+        lead = f'<div class="sect-lead">{_rich_text(bullets[0])}</div>'
+        rest = bullets[1:]
+        if len(rest) > 8:
+            items = "".join(f"<li>{_rich_text(line)}</li>" for line in rest)
+            more = (
+                f'<details class="sect-more"><summary>展开 {len(rest)} 条明细</summary>'
+                f"<ul>{items}</ul></details>"
+            )
+        elif rest:
+            items = "".join(f"<li>{_rich_text(line)}</li>" for line in rest)
+            more = f"<ul>{items}</ul>"
+        else:
+            more = ""
         blocks.append(
-            f'<div class="sect"><h3>{_esc(section["title"])}</h3><ul>{items}</ul></div>'
+            f'<div class="sect tone-{_section_tone(title)}">'
+            f"<h3>{_esc(title)}</h3>{lead}{more}</div>"
         )
     return "".join(blocks)
+
+
+def _b_str(value: Any) -> str:
+    return "缺失" if value is None else f"{float(value):,.2f}"
+
+
+def _tga_status_line(tga: dict[str, Any]) -> str:
+    run = tga["run"]
+    st = tga["status"]
+    latest = st.get("latest") or {}
+    cutoff = st.get("cutoff") or {}
+    return (
+        f"最新 TGA {_b_str(latest.get('tga_b'))} B（{latest.get('date') or '缺失'}）；"
+        f"1 日 {_chg(latest.get('chg_1d_b'))} B / "
+        f"7 日 {_chg(latest.get('chg_7d_b'))} B / "
+        f"30 日 {_chg(latest.get('chg_30d_b'))} B（自然日口径）。"
+        f"预测与余额同截止日 {cutoff.get('date') or run.get('data_cutoff_date')}"
+        f"（该日余额 {_b_str(cutoff.get('tga_b'))} B），"
+        f"run {run.get('origin_date')}（模型 {_esc(run.get('model_version'))}）"
+    )
+
+
+def _tga_warning(tga: dict[str, Any]) -> str:
+    """预测陈旧 / horizon 已到期时的醒目提示（无问题返回空串）。"""
+    stale = tga.get("stale") or {}
+    items: list[str] = []
+    if stale.get("is_stale"):
+        cutoff = (tga.get("status") or {}).get("cutoff") or {}
+        items.append(
+            f"预测数据截止 {cutoff.get('date')}，距报告日 {stale.get('stale_days')} 天；"
+            "请运行 scripts/tga_forecast.py 刷新预测后再读情景锚点。"
+        )
+    expired = stale.get("expired_horizons") or []
+    if expired:
+        tags = "、".join(f"T+{h}" for h in expired)
+        items.append(f"已到期 horizon：{tags}（对应日期早于报告日，仅作历史对照）。")
+    if not items:
+        return ""
+    body = "".join(f"<li>{_esc(item)}</li>" for item in items)
+    return (
+        '<div class="alert"><div class="alert-title">TGA 预测已过期</div>'
+        f"<ul>{body}</ul></div>"
+    )
+
+
+def _tga_horizon_table(tga: dict[str, Any]) -> str:
+    rows = tga.get("horizon_rows") or []
+    if not rows:
+        return '<div class="muted">无预测边界行。</div>'
+    scenarios = rows[0].get("scenarios") or []
+    head = "".join(f"<th>{_esc(scenario_label(s))}</th>" for s in scenarios)
+    body: list[str] = []
+    for row in rows:
+        values = row.get("values") or {}
+        cells = "".join(
+            f'<td class="st">{_b_str(values.get(s))}</td>' for s in scenarios
+        )
+        body.append(
+            f"<tr><td>T+{row.get('horizon')}</td>"
+            f"<td class=\"st\">{_esc(row.get('target_date'))}</td>{cells}</tr>"
+        )
+    return (
+        '<table><thead><tr><th>周期</th><th>日期</th>'
+        f"{head}</tr></thead><tbody>{''.join(body)}</tbody></table>"
+    )
+
+
+def _tga_pressure_items(tga: dict[str, Any]) -> list[str]:
+    p = tga.get("pressure")
+    if not p:
+        return ["暂缺：无 release_time ≤ 数据截止日的 Refunding 现金余额假设。"]
+    return [
+        f"现金余额假设（财政部公告，期终点 {p.get('period_end')}，"
+        f"发布 {p.get('publication_time')}）：{_b_str(p.get('cash_target_b'))} B",
+        f"情景锚点（同终点，基准情景）：{_b_str(p.get('predicted_b'))} B",
+        f"融资压力 = 假设 − 锚点 = {_b_str(p.get('gap_b'))} B"
+        "（正 = 情景路径低于财政部假设，存在融资压力；负 = 情景路径偏高）",
+        "融资压力不等于财政部将按同等金额增发国债（可调整 bill/coupon 结构与节奏）",
+    ]
+
+
+def _tga_flows_table(tga: dict[str, Any], cap: int = 30) -> str:
+    flows = tga.get("flows_rows") or []
+    if not flows:
+        return '<div class="muted">无逐日现金流。</div>'
+    shown = flows[:cap]
+    body: list[str] = []
+    for row in shown:
+        events = "、".join(row.get("events") or []) or "—"
+        body.append(
+            f"<tr><td class=\"st\">{_esc(row.get('date'))}</td>"
+            f"<td class=\"st\">{_b_str(row.get('income_b'))}</td>"
+            f"<td class=\"st\">{_b_str(row.get('outlay_b'))}</td>"
+            f"<td class=\"st\">{_b_str(row.get('net_b'))}</td>"
+            f"<td class=\"muted\">{_esc(events)}</td></tr>"
+        )
+    note = ""
+    if len(flows) > cap:
+        note = (f'<div class="chart-note">仅展示前 {cap} 天'
+                f"（全窗口 {len(flows)} 天，完整序列见审计 JSON）。</div>")
+    return (
+        '<table><thead><tr><th>日期</th><th>流入 (B)</th><th>流出 (B)</th>'
+        f'<th>净现金流 (B)</th><th>主要事件</th></tr></thead>'
+        f'<tbody>{"".join(body)}</tbody></table>{note}'
+    )
+
+
+def _tga_composition_table(tga: dict[str, Any]) -> str:
+    comps = tga.get("composition") or []
+    if not comps:
+        return '<div class="muted">无构成数据。</div>'
+    body: list[str] = []
+    for row in comps:
+        body.append(
+            f"<tr><td>{_esc(row.get('label'))}</td>"
+            f"<td class=\"st\">{_b_str(row.get('inflow_b'))}</td>"
+            f"<td class=\"st\">{_b_str(row.get('outlay_b'))}</td>"
+            f"<td class=\"st\">{_b_str(row.get('net_b'))}</td></tr>"
+        )
+    return (
+        '<table><thead><tr><th>构成</th><th>流入 (B)</th><th>流出 (B)</th>'
+        f'<th>净额 (B)</th></tr></thead><tbody>{"".join(body)}</tbody></table>'
+    )
+
+
+def _tga_footnote(tga: dict[str, Any]) -> str:
+    share = tga.get("known_share")
+    share_text = f"{share:.1f}%" if share is not None else "缺失"
+    return (
+        f"{_esc(tga.get('disclaimer'))} 驱动结构（基准情景、窗口合计）："
+        f"{_esc(tga.get('drivers'))}。已知事件占毛现金流 {share_text}。"
+        f"能力边界：{_esc(tga.get('capability_line'))}"
+    )
+
+
+def _tga_html(facts: dict[str, Any]) -> str:
+    tga = facts.get("tga_report")
+    if not tga:
+        return ""
+    pressure = "".join(f"<li>{_esc(item)}</li>" for item in _tga_pressure_items(tga))
+    return (
+        '<div class="card">'
+        f'<div class="sect" style="border:0;padding:0 0 8px;background:transparent">'
+        f"<span class=\"muted\">{_esc(_tga_status_line(tga))}</span></div>"
+        f"{_tga_warning(tga)}"
+        "<h3>情景路径（T+7～T+90 条件锚点）</h3>"
+        f"{_tga_horizon_table(tga)}"
+        "<h3 style=\"margin-top:12px\">融资压力（财政部现金余额假设 vs 情景锚点）</h3>"
+        f"<ul style=\"margin:0;padding-left:17px;color:#b8c7db;font-size:12px;"
+        f"line-height:1.7\">{pressure}</ul>"
+        "<h3 style=\"margin-top:12px\">逐日现金流路径（基准情景）</h3>"
+        f"{_tga_flows_table(tga)}"
+        "<h3 style=\"margin-top:12px\">驱动因素归因（基准情景，窗口合计）</h3>"
+        f"{_tga_composition_table(tga)}"
+        f'<div class="chart-note">{_tga_footnote(tga)}</div>'
+        "</div>"
+    )
+
+
+def _tga_warning_md(tga: dict[str, Any]) -> list[str]:
+    stale = tga.get("stale") or {}
+    lines: list[str] = []
+    if stale.get("is_stale"):
+        cutoff = (tga.get("status") or {}).get("cutoff") or {}
+        lines.append(
+            f"> **预测已过期**：数据截止 {cutoff.get('date')}，"
+            f"距报告日 {stale.get('stale_days')} 天；请运行 scripts/tga_forecast.py 刷新。"
+        )
+    expired = stale.get("expired_horizons") or []
+    if expired:
+        tags = "、".join(f"T+{h}" for h in expired)
+        lines.append(f"> 已到期 horizon：{tags}（对应日期早于报告日，仅作历史对照）。")
+    return lines
+
+
+def _tga_md(facts: dict[str, Any]) -> list[str]:
+    """TGA 精简板块 Markdown（与 HTML 同内容；板块缺失时不输出）。"""
+    tga = facts.get("tga_report")
+    if not tga:
+        return []
+    lines = [
+        "## TGA 预测（情景锚点）",
+        "",
+        f"- {_tga_status_line(tga)}",
+        "",
+        *_tga_warning_md(tga),
+        "",
+        "**情景路径（T+7～T+90 条件锚点，非点位预测）**",
+        "",
+    ]
+    rows = tga.get("horizon_rows") or []
+    if rows:
+        scenarios = rows[0].get("scenarios") or []
+        lines.append(
+            "| 周期 | 日期 | "
+            + " | ".join(scenario_label(s) for s in scenarios) + " |"
+        )
+        lines.append("|---|---|" + "---:|" * len(scenarios))
+        for row in rows:
+            values = row.get("values") or {}
+            cells = " | ".join(_b_str(values.get(s)) for s in scenarios)
+            lines.append(
+                f"| T+{row.get('horizon')} | {row.get('target_date')} | {cells} |"
+            )
+    lines.extend(["", "**融资压力（财政部现金余额假设 vs 情景锚点）**", ""])
+    lines.extend(f"- {item}" for item in _tga_pressure_items(tga))
+    lines.extend(["", "**逐日现金流路径（基准情景）**", ""])
+    flows = tga.get("flows_rows") or []
+    if flows:
+        lines.append("| 日期 | 流入 (B) | 流出 (B) | 净现金流 (B) | 主要事件 |")
+        lines.append("|---|---:|---:|---:|---|")
+        for row in flows[:30]:
+            events = "、".join(row.get("events") or []) or "—"
+            lines.append(
+                f"| {row.get('date')} | {_b_str(row.get('income_b'))} "
+                f"| {_b_str(row.get('outlay_b'))} | {_b_str(row.get('net_b'))} "
+                f"| {events} |"
+            )
+        if len(flows) > 30:
+            lines.append("")
+            lines.append(f"仅展示前 30 天（全窗口 {len(flows)} 天，完整序列见审计 JSON）。")
+    lines.extend([
+        "",
+        "**驱动因素归因（基准情景，窗口合计）**",
+        "",
+        "| 构成 | 流入 (B) | 流出 (B) | 净额 (B) |",
+        "|---|---:|---:|---:|",
+    ])
+    for row in tga.get("composition") or []:
+        lines.append(
+            f"| {row.get('label')} | {_b_str(row.get('inflow_b'))} "
+            f"| {_b_str(row.get('outlay_b'))} | {_b_str(row.get('net_b'))} |"
+        )
+    lines.extend(["", f"> {_tga_footnote(tga)}", ""])
+    return lines
 
 
 def _chart_notes(facts: dict[str, Any]) -> dict[str, str]:
@@ -638,7 +1145,8 @@ def _chart_notes(facts: dict[str, Any]) -> dict[str, str]:
     reserve_note = (
         f"最新 {_fmt(r.get('level_t'), 3)} T（{r.get('asof') or '缺失'}），"
         f"5 年分位 {_pct(r.get('pct_5y'))}，{r.get('zone') or '未知'}"
-        f"{band_text}{turn_text}。红色 3.0 T / 黄色 3.2 T 为阈值线。"
+        f"{band_text}{turn_text}。红色 3.0 T / 黄色 3.2 T 为阈值线；"
+        "分位带按最多 5 年滚动窗口计算（2021 年初样本不足 5 年）。"
     )
 
     t = m["three_pool"]
@@ -677,7 +1185,7 @@ def _chart_notes(facts: dict[str, Any]) -> dict[str, str]:
     )
     funding_note = (
         f"SOFR-EFFR {_fmt(f.get('spread_bp'), 1)} bp（阈值 12 / 17 bp），"
-        f"SRF {_fmt(f.get('srf_usage_b'))} B（阈值 3 B）；过去一年 spread≥12 bp 的 "
+        f"SRF {_fmt(f.get('srf_usage_b'))} B（阈值 3 B）；图表区间内 spread≥12 bp 的 "
         f"{st.get('days_spread_ge_warn', 0)} 天中有 {st.get('days_both', 0)} 天"
         f"同日出现 SRF 动用{peak_text}。红点即两者同日叠加。"
     )
@@ -687,17 +1195,64 @@ def _chart_notes(facts: dict[str, Any]) -> dict[str, str]:
     last = g["v"][-1] if g.get("v") else None
     tga_note = (
         f"TGA 日值 {_fmt(last, 1)} B（{m['tga'].get('daily_asof') or '缺失'}）；"
-        f"近一年税期参考日 {len(g.get('tax_dates') or [])} 个，"
+        f"图表区间内税期参考日 {len(g.get('tax_dates') or [])} 个，"
         f"税期后一周 TGA 平均变化 {_chg(te.get('avg_chg_b'))} B"
         f"（{te.get('n', 0)} 次可观测）；下一税期 {g.get('next_tax') or '未配置'}。"
         "浅黄竖线为税期参考日，灰色点线为预测起点。"
     )
+
+    rates = charts.get("rates") or {}
+    if rates.get("t"):
+        probs = rates.get("probs") or {}
+        effr_series = rates.get("effr") or []
+        spread_series = rates.get("spread") or []
+        effr_last = effr_series[-1] if effr_series else None
+        spread_last = spread_series[-1] if spread_series else None
+        prob_text = (
+            f"下次议息概率（启发式，非利率期货隐含）：按兵不动 {probs['hold']:.0%} / "
+            f"加息 {probs['hike']:.0%} / 降息 {probs['cut']:.0%}"
+            f"（信号 {probs['signal_bp']:+.0f} bp）"
+            if probs else "议息概率不可用（样本不足）"
+        )
+        rates_note = (
+            f"DGS2 {_fmt(rates['dgs2'][-1])}%、EFFR {_fmt(effr_last)}%、"
+            f"利差 {_chg(spread_last, 2)}%（{rates['t'][-1]}）；{prob_text}。"
+            "上格 BTC 为右轴（USD），下格为 DGS2−EFFR 利差。"
+        )
+    else:
+        rates_note = "DGS2 / EFFR 序列缺失（显式缺口），利率图不可用。"
+
+    etf = charts.get("etf_flow") or {}
+    if etf.get("t"):
+        st = etf.get("stats") or {}
+        btc_series = etf.get("btc") or []
+        flow_series = etf.get("flow_b") or []
+        btc_last = btc_series[-1] if btc_series else None
+        flow_last = flow_series[-1] if flow_series else None
+        corr30 = st.get("corr_30d")
+        etf_note = (
+            f"BTC 最新 {_fmt(btc_last, 0)} USD；当日 ETF 净流入 "
+            f"{_chg(flow_last, 2)} B；ETF 自 "
+            f"{st.get('since_inception_start') or '缺失'} 起累计 "
+            f"{_fmt(st.get('since_inception_b'), 2)} B，"
+            f"净流入日占比 {_fmt(st.get('inflow_pct'), 1)}%，"
+            f"近 30 日「收益-流入」相关 "
+            f"{corr30 if corr30 is not None else '—'}。"
+            "下格柱=每日净流入（绿入红出），紫线=累计（右轴）；"
+            "ETF 数据起点前下格为空；"
+            "金/红背景=单日净流入 ≥ +0.9 B / 净流出 ≤ −0.6 B 的极端日。"
+        )
+    else:
+        etf_note = "BTC / ETF 净流入序列缺失（显式缺口），资金流图不可用。"
+
     return {
         "chart-reserve": reserve_note,
         "chart-pool": pool_note,
         "chart-decomp": decomp_note,
         "chart-funding": funding_note,
         "chart-tga": tga_note,
+        "chart-rates": rates_note,
+        "chart-etf": etf_note,
     }
 
 
@@ -731,24 +1286,39 @@ def render_html(
         '<span class="badge warn">半日市 13:00 ET 收盘</span>'
         if (facts.get("calendar") or {}).get("early_close") else ""
     )
+    status_badge = (
+        '<span class="badge danger">数据降级（见缺口与 as-of）</span>'
+        if facts.get("status") == "degraded" else ""
+    )
     decomp_title = ("周度流动性分解（近 13 周，B；ON RRP 已归零，不占柱）"
                     if decomp_zero else "周度流动性分解（近 13 周，B）")
     notes = _chart_notes(facts)
+    etf_flow_start = ((charts.get("etf_flow") or {}).get("flow_t") or [None])[0]
+    etf_title = "BTC 价格与 ETF 资金流（2021 年起"
+    if etf_flow_start:
+        etf_title += f"，ETF 自 {etf_flow_start}"
+    etf_title += "）"
     chart_cards = "".join([
-        _chart_card("准备金水位与滚动 5 年分位带（T）", "chart-reserve",
+        _chart_card("准备金水位与滚动 5 年分位带（2021 年起，T）", "chart-reserve",
                     bool(charts["reserve"]["t"]), note=notes["chart-reserve"]),
-        _chart_card("两池结构（ON RRP 已归零，2 年，T）"
-                    if charts["three_pool"].get("onrrp_zero") else "三池结构（2 年，T）",
+        _chart_card("两池结构（ON RRP 已归零，2021 年起，T）"
+                    if charts["three_pool"].get("onrrp_zero") else "三池结构（2021 年起，T）",
                     "chart-pool", bool(charts["three_pool"]["t"]),
                     note=notes["chart-pool"]),
         _chart_card(decomp_title, "chart-decomp",
                     bool(charts["decomp"]["t"]), wide=decomp_zero,
                     note=notes["chart-decomp"]),
-        _chart_card("SOFR-EFFR 与 SRF 用量（1 年）", "chart-funding",
+        _chart_card("SOFR-EFFR 与 SRF 用量（2021 年起）", "chart-funding",
                     bool(charts["funding"]["t"]), note=notes["chart-funding"]),
-        _chart_card("TGA 日值、税期与预测情景（1 年，B）", "chart-tga",
+        _chart_card("TGA 日值、税期与预测情景（2021 年起，B）", "chart-tga",
                     bool(charts["tga_daily"]["t"]), wide=True,
                     note=notes["chart-tga"]),
+        _chart_card("利率与政策定价：DGS2 / EFFR / BTC（2021 年起）", "chart-rates",
+                    bool((charts.get("rates") or {}).get("t")), wide=True,
+                    note=notes["chart-rates"]),
+        _chart_card(etf_title, "chart-etf",
+                    bool((charts.get("etf_flow") or {}).get("t")), wide=True,
+                    note=notes["chart-etf"]),
     ])
 
     return f"""<!doctype html>
@@ -765,6 +1335,7 @@ def render_html(
   <h1>每日流动性简报</h1>
   <div class="sub">{report_day.isoformat()} · {weekday_cn(report_day)} · 美股盘前（手动运行）
     <span class="badge {batch_tone}">批次 {_esc(batch_status)}</span>
+    {status_badge}
     {early_badge}
     <span class="badge">模板模式</span>
   </div>
@@ -780,6 +1351,8 @@ def render_html(
   <noscript><div class="alert"><div class="alert-title">图表需要 JavaScript</div>
   <ul><li>当前未启用脚本，图表区为空；上方 KPI、每张图下方的文字摘要与全部表格仍可阅读。</li></ul></div></noscript>
   <div class="grid">{chart_cards}</div>
+  <h2>TGA 预测（情景锚点）</h2>
+  {_tga_html(facts)}
   <h2>新鲜度矩阵</h2>
   <div class="card">{_freshness_html(facts)}</div>
   <h2>风险规则回测</h2>

@@ -72,6 +72,7 @@ EVENT_VOCABULARY: frozenset[str] = frozenset(
         "report.skipped_non_trading_day",
         "report.write_failed",
         "report.pruned",
+        "report.degraded_health",  # 数据陈旧/批次异常导致降级产出（exit 2）
         # treasury_fiscal 域（TGA 子系统，Phase 1）
         "treasury_fiscal.normalize_skipped",
         "treasury_fiscal.table_code_variant",

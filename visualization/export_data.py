@@ -18,7 +18,8 @@ from __future__ import annotations
 
 import contextlib
 import json
-from datetime import UTC, datetime, timedelta
+import sqlite3
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -83,7 +84,7 @@ WEEKLY_NUM = {"WRESBAL", "WRBWFRBL", "WTREGEN", "WALCL", "WCURCIR", "WDTGAL"}
 
 # canonical OHLCV 目录名（与 registry entity_id 不同）
 OHLCV = {
-    "BTC": "CCXT-BINANCE:BTCUSDT:USDT:SPOT",
+    "BTC": "CCXT-BINANCE:BTCUSDT:SPOT",
     "DXY": "YAHOO:DX-Y.NYB:SPOT",
     "SPX": "YAHOO:^GSPC:SPOT",
     "NDX": "YAHOO:^NDX:SPOT",
@@ -103,6 +104,27 @@ ETF_ENTITY = "etf_us_btc_summary_total_net_inflow"
 
 
 # ── 读取 ─────────────────────────────────────────────────────────────
+def _series_from_frame(frame: Any) -> pd.Series:
+    """NUMBER/FLOW 帧 → 按 observation_time 去重（保留最新 revision）的序列。"""
+    df = frame.to_pandas()
+    if df.empty:
+        return pd.Series(dtype=float)
+    df = df.sort_values(["revision_time", "observation_time"], na_position="first")
+    df = df.drop_duplicates("observation_time", keep="last")
+    s = df.set_index(pd.to_datetime(df["observation_time"]))["value"]
+    s.index = pd.DatetimeIndex(s.index).normalize()
+    return s.astype(float).dropna().sort_index()
+
+
+def _assert_not_truncated(result: object, dataset_id: str) -> None:
+    """查询被 max_rows 截断时显式失败（默认升序 LIMIT 会丢掉最新数据）。"""
+    if getattr(result, "truncated", False):
+        raise RuntimeError(
+            f"{dataset_id} 查询被 max_rows 截断，最新观测可能缺失；"
+            "请缩短 start 范围或提高 CHRONOFORGE_QUERY_MAX_ROWS"
+        )
+
+
 def load_number(
     service: object, dataset_id: str, entity: str, start: datetime | None
 ) -> pd.Series:
@@ -113,14 +135,33 @@ def load_number(
         start=start,
         filters={"entity": entity},
     )
-    df = result.frame.to_pandas()
-    if df.empty:
-        return pd.Series(dtype=float)
-    df = df.sort_values(["revision_time", "observation_time"], na_position="first")
-    df = df.drop_duplicates("observation_time", keep="last")
-    s = df.set_index(pd.to_datetime(df["observation_time"]))["value"]
-    s.index = pd.DatetimeIndex(s.index).normalize()
-    return s.astype(float).dropna().sort_index()
+    _assert_not_truncated(result, dataset_id)
+    return _series_from_frame(result.frame)
+
+
+def load_numbers_batch(
+    service: object,
+    specs: list[tuple[str, str, str, datetime | None]],
+) -> dict[str, pd.Series]:
+    """批量读取 NUMBER 序列（specs: name/dataset_id/entity/start）。
+
+    同一 start 的多个 entity 合并为一次 ``entity IN (...)`` 查询：视图绑定
+    （read_parquet 全量 glob）只有一次固定开销，替代逐条查询的 N×秒级等待。
+    """
+    groups: dict[datetime | None, list[tuple[str, str, str]]] = {}
+    for name, dataset_id, entity, start in specs:
+        groups.setdefault(start, []).append((name, dataset_id, entity))
+
+    out: dict[str, pd.Series] = {}
+    for start, items in groups.items():
+        results = service.query_batch(  # type: ignore[attr-defined]
+            [(dataset_id, entity) for _name, dataset_id, entity in items],
+            columns=["observation_time", "value", "revision_time"],
+            start=start,
+        )
+        for name, dataset_id, _entity in items:
+            out[name] = _series_from_frame(results[dataset_id].frame)
+    return out
 
 
 def load_flow(service: object, dataset_id: str, entity: str, start: datetime | None) -> pd.Series:
@@ -131,27 +172,23 @@ def load_flow(service: object, dataset_id: str, entity: str, start: datetime | N
         start=start,
         filters={"entity": entity},
     )
-    df = result.frame.to_pandas()
-    if df.empty:
-        return pd.Series(dtype=float)
-    df = df.sort_values(["revision_time", "observation_time"], na_position="first")
-    df = df.drop_duplicates("observation_time", keep="last")
-    s = df.set_index(pd.to_datetime(df["observation_time"]))["value"]
-    s.index = pd.DatetimeIndex(s.index).normalize()
-    return s.astype(float).dropna().sort_index()
+    _assert_not_truncated(result, dataset_id)
+    return _series_from_frame(result.frame)
 
 
-def load_ohlcv(data_dir: Path, entity: str, start: datetime | None) -> pd.Series:
-    """直读 OHLCV canonical 分区（只读）。"""
+def load_ohlcv(
+    data_dir: Path, entity: str, start: datetime | None, interval: str = "1d"
+) -> pd.Series:
+    """直读 OHLCV canonical 分区（只读；固定 interval，避免日内 bar 混入日线）。"""
     pattern = str(data_dir / "canonical" / "OHLCV" / f"entity={entity}" / "**" / "*.parquet")
     con = duckdb.connect()
     try:
         df = con.execute(
             "SELECT event_time, close, source_timestamp "
             f"FROM read_parquet('{pattern}', hive_partitioning=1) "
-            "WHERE close IS NOT NULL AND event_time >= ? "
+            "WHERE close IS NOT NULL AND interval = ? AND event_time >= ? "
             "ORDER BY event_time, source_timestamp",
-            [start],
+            [interval, start],
         ).pl().to_pandas()
     finally:
         con.close()
@@ -180,16 +217,29 @@ def load_tga_daily(data_dir: Path, start: datetime) -> pd.Series:
     return s.dropna().sort_index()
 
 
-def load_tga_forecast(data_dir: Path) -> dict[str, Any]:
-    """读取最新一次 TGA 预测运行的三种情景。"""
+def load_tga_forecast(data_dir: Path, run_id: str | None = None) -> dict[str, Any]:
+    """读取 TGA 预测情景。
+
+    指定 run_id 时按 run 精确取数（与 meta 的 latest SUCCESS run 同源，
+    避免图表把 FAILED/RUNNING run 的残留分区当最新）；缺省仍取最大 run_date。
+    """
     pattern = str(data_dir / "derived" / "tga_forecast" / "**" / "*.parquet")
     con = duckdb.connect()
     try:
-        df = con.execute(
+        base_sql = (
             "SELECT run_date, scenario, target_date, predicted_tga, lower, upper "
             f"FROM read_parquet('{pattern}', hive_partitioning=1) "
-            "ORDER BY run_date, scenario, target_date"
-        ).pl().to_pandas()
+        )
+        df = None
+        if run_id:
+            df = con.execute(
+                base_sql + "WHERE run_id = ? ORDER BY run_date, scenario, target_date",
+                [run_id],
+            ).pl().to_pandas()
+        if df is None or df.empty:
+            df = con.execute(
+                base_sql + "ORDER BY run_date, scenario, target_date"
+            ).pl().to_pandas()
     finally:
         con.close()
     if df.empty:
@@ -763,6 +813,18 @@ def chg(s: pd.Series, periods: int) -> float | None:
     return None if len(s) <= periods else float(s.iloc[-1] - s.iloc[-periods])
 
 
+def _latest_success_forecast_run_id(meta: Any) -> str | None:
+    """meta 中最近一次 SUCCESS 的 TGA forecast run（与报告 TGA 板块同源）。"""
+    try:
+        row = meta.connection.execute(
+            "SELECT forecast_run_id FROM forecast_runs WHERE status = 'SUCCESS' "
+            "ORDER BY created_at DESC LIMIT 1"
+        ).fetchone()
+    except sqlite3.Error:
+        return None
+    return str(row[0]) if row else None
+
+
 def build_payload() -> dict[str, Any]:
     settings = Settings.load()
     data_dir = Path(settings.data_dir)
@@ -776,22 +838,35 @@ def build_payload() -> dict[str, Any]:
         service, con = open_query_service(settings, meta)
         stack.callback(con.close)
 
-        num: dict[str, pd.Series] = {}
+        # 同一 canonical 视图内的序列按 start 分组批量读取：NUMBER 视图约
+        # 3 万 parquet，逐条查询每次都有秒级绑定开销，合并后降至 3 次。
+        specs: list[tuple[str, str, str, datetime | None]] = []
         for name, dataset_id in FRED.items():
+            if name == "RRPONTSYD":
+                continue  # 下面与 rrp 合并为 2018 起点，避免同实体重复查询
             start = WEEKLY_START if name in WEEKLY_NUM else DAILY_START
             entity = "RRPONTSYAWARD" if name == "RRP_AWARD" else name
-            num[name] = load_number(service, dataset_id, entity, start)
-
-        rrp = load_number(service, FRED["RRPONTSYD"], "RRPONTSYD", WEEKLY_START)
-        srf = load_number(service, SRF_DATASET, SRF_ENTITY, SRF_START)
-        h41_detail = {
-            name: load_number(service, dataset_id, name, WEEKLY_START)
+            specs.append((name, dataset_id, entity, start))
+        specs.append(("RRPONTSYD", FRED["RRPONTSYD"], "RRPONTSYD", WEEKLY_START))
+        specs.extend(
+            (name, dataset_id, name, WEEKLY_START)
             for name, dataset_id in H41_DETAIL.items()
-        }
-        h41_districts = {
-            name: load_number(service, dataset_id, name, WEEKLY_START)
+        )
+        specs.extend(
+            (name, dataset_id, name, WEEKLY_START)
             for name, dataset_id in H41_DISTRICTS.items()
-        }
+        )
+        specs.extend([
+            ("USDT", "coinmetrics_usdt_supply", "usdt_supply", STABLE_START),
+            ("USDC", "coinmetrics_usdc_supply", "usdc_supply", STABLE_START),
+        ])
+        loaded = load_numbers_batch(service, specs)
+
+        num: dict[str, pd.Series] = {name: loaded[name] for name in FRED}
+        rrp = loaded["RRPONTSYD"]
+        srf = load_number(service, SRF_DATASET, SRF_ENTITY, SRF_START)
+        h41_detail = {name: loaded[name] for name in H41_DETAIL}
+        h41_districts = {name: loaded[name] for name in H41_DISTRICTS}
 
         ohlcv: dict[str, pd.Series] = {}
         for name, entity in OHLCV.items():
@@ -799,11 +874,12 @@ def build_payload() -> dict[str, Any]:
             ohlcv[name] = load_ohlcv(data_dir, entity, start)
 
         etf = load_flow(service, ETF_DATASET, ETF_ENTITY, None)
-        usdt = load_number(service, "coinmetrics_usdt_supply", "usdt_supply", STABLE_START)
-        usdc = load_number(service, "coinmetrics_usdc_supply", "usdc_supply", STABLE_START)
+        usdt = loaded["USDT"]
+        usdc = loaded["USDC"]
+        forecast_run_id = _latest_success_forecast_run_id(meta)
 
     tga_daily = load_tga_daily(data_dir, datetime(2018, 1, 1))
-    forecast = load_tga_forecast(data_dir)
+    forecast = load_tga_forecast(data_dir, run_id=forecast_run_id)
     reserve_forecast = load_reserve_forecast(data_dir)
     qra = load_qra_targets(data_dir)
 

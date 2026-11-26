@@ -275,7 +275,8 @@ def test_write_set_keeps_previous_products_on_failure(tmp_path, monkeypatch) -> 
     real_write = pipeline.Path.write_text
 
     def flaky(self, content, encoding=None, **kwargs):
-        if self.name == "b.md.tmp":
+        # 临时文件名唯一（<name>.tmp-<pid>-<hex>）：按前缀判定目标文件
+        if self.name.startswith("b.md.tmp-"):
             raise OSError("disk full")
         return real_write(self, content, encoding=encoding, **kwargs)
 
@@ -283,7 +284,8 @@ def test_write_set_keeps_previous_products_on_failure(tmp_path, monkeypatch) -> 
     with pytest.raises(OSError):
         pipeline._write_set({html: "new", md: "new"})
     assert html.read_text(encoding="utf-8") == "old"
-    assert not (tmp_path / "a.html.tmp").exists()
+    assert not list(tmp_path.glob("a.html.tmp*"))
+    assert not list(tmp_path.glob("b.md.tmp*"))
     assert not md.exists()
 
 
@@ -297,6 +299,18 @@ def test_prune_reports_removes_only_expired(tmp_path) -> None:
     assert removed == ["2026-01-01"]
     assert not (tmp_path / "2026-01-01.html").exists()
     assert (tmp_path / "2026-11-09.json").exists()
+
+
+def test_prune_reports_removes_orphan_md_html(tmp_path) -> None:
+    """只有 md/html 没有 json 的孤儿旧产物也要清理，避免永久滞留。"""
+    from chronoforge.report.pipeline import _prune_reports
+
+    (tmp_path / "2026-01-01.md").write_text("x", encoding="utf-8")
+    (tmp_path / "2026-01-01.html").write_text("x", encoding="utf-8")
+    removed = _prune_reports(tmp_path, date(2026, 11, 9))
+    assert removed == ["2026-01-01"]
+    assert not (tmp_path / "2026-01-01.md").exists()
+    assert not (tmp_path / "2026-01-01.html").exists()
 
 
 def test_index_lists_reports_and_survives_bad_json(tmp_path) -> None:
@@ -321,5 +335,39 @@ def test_index_lists_reports_and_survives_bad_json(tmp_path) -> None:
     assert "2026-11-09.html" in html
     assert "已生成" in html
     assert "保留最近 180 天" in html
+
+
+def test_health_reasons_flags_stale_core_and_batch() -> None:
+    """数据停更但进程仍成功时，状态必须降级（否则 cron 永远看到 exit 0）。"""
+    from chronoforge.report.pipeline import _health_reasons
+
+    facts = {
+        "freshness": [
+            {"series": "TGA_DAILY", "core": True, "status": "lagged", "lag_days": 12},
+            {"series": "EFFR", "core": True, "status": "lagged", "lag_days": 1},
+            {"series": "WRESBAL", "core": True, "status": "ok", "lag_days": 0},
+            {"series": "DGS10", "core": False, "status": "missing", "lag_days": None},
+        ],
+        "batch_status": {"status": "partial", "finished_at": "2026-11-08T13:14:50Z"},
+    }
+    reasons = _health_reasons(facts, date(2026, 11, 19))
+    assert any("TGA_DAILY" in item for item in reasons)
+    assert any("批次状态 partial" in item for item in reasons)
+    assert any("停留在 2026-11-08" in item for item in reasons)
+    # 1–2 天发布节奏滞后与「非核心序列缺失」不降级
+    assert not any("EFFR" in item for item in reasons)
+    assert not any("DGS10" in item for item in reasons)
+
+
+def test_health_reasons_empty_when_fresh_and_batch_ok() -> None:
+    from chronoforge.report.pipeline import _health_reasons
+
+    facts = {
+        "freshness": [
+            {"series": "WRESBAL", "core": True, "status": "ok", "lag_days": 0},
+        ],
+        "batch_status": {"status": "success", "finished_at": "2026-11-19T13:00:00Z"},
+    }
+    assert _health_reasons(facts, date(2026, 11, 19)) == []
 
 

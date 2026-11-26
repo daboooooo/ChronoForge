@@ -198,6 +198,11 @@ def _next_step(category: str, gap: dict[str, object]) -> str:
         )
     if kind == "events_config_invalid":
         return "修正 config/events/known_events.yaml 后重新生成报告"
+    if kind in {"tga_forecast_missing", "tga_forecast_stale"}:
+        return (
+            "运行 uv run python scripts/tga_forecast.py 生成/刷新预测，"
+            "并核对 run 的 data_cutoff_date 是否跟得上最新 DTS"
+        )
     if kind.startswith("batch_"):
         return "检查 var/log/daily_batch.log 与 run_log 中的 PARTIAL/FAILED 数据集及退出码"
     return "检查上游与批次日志，确认是否为一次性异常"

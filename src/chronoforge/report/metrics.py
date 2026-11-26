@@ -200,7 +200,11 @@ def _markets(payload: dict[str, Any], cutoffs: dict[str, Any]) -> dict[str, Any]
 def _reserve_forecast(payload: dict[str, Any]) -> dict[str, Any]:
     rf = payload.get("reserve_forecast", {})
     points = rf.get("forecast") or []
-    first = points[0] if points else None
+    # 显式取 h=1（不依赖列表顺序）；旧产物无 h 字段时退回首点。
+    first = next(
+        (p for p in points if int(p.get("h", 0)) == 1),
+        points[0] if points else None,
+    )
     if not first:
         return {"run_date": rf.get("run_date"), "origin_date": rf.get("origin_date"),
                 "h1": None}

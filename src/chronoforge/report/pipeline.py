@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import uuid
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
@@ -118,10 +119,18 @@ def _ensure_assets(output_dir: Path) -> None:
     shutil.copyfile(ECHARTS_SOURCE, target)
 
 
+def _tmp_path(path: Path) -> Path:
+    """唯一临时文件名：并发运行不会共用同一个 .tmp（避免搬走他人半截文件）。"""
+    return path.with_name(f"{path.name}.tmp-{os.getpid()}-{uuid.uuid4().hex[:8]}")
+
+
 def _write_atomic(path: Path, content: str) -> None:
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(content, encoding="utf-8")
-    os.replace(tmp, path)
+    tmp = _tmp_path(path)
+    try:
+        tmp.write_text(content, encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _write_set(contents: dict[Path, str]) -> None:
@@ -133,28 +142,32 @@ def _write_set(contents: dict[Path, str]) -> None:
     staged: list[tuple[Path, Path]] = []
     try:
         for path, content in contents.items():
-            tmp = path.with_name(path.name + ".tmp")
+            tmp = _tmp_path(path)
             tmp.write_text(content, encoding="utf-8")
             staged.append((tmp, path))
-    except Exception:
+        for tmp, path in staged:
+            os.replace(tmp, path)
+    finally:
         for tmp, _ in staged:
             tmp.unlink(missing_ok=True)
-        raise
-    for tmp, path in staged:
-        os.replace(tmp, path)
 
 
 def _prune_reports(out_dir: Path, report_day: date) -> list[str]:
-    """删除超出保留窗口的日报三件套；返回被删除的日期。"""
+    """删除超出保留窗口的日报三件套；返回被删除的日期。
+
+    以三种后缀中任一存在的日期为准（不只依赖 .json），避免孤儿 md/html
+    永久滞留；index.html 的 stem 不是日期，天然跳过。
+    """
     cutoff = report_day - timedelta(days=REPORT_RETENTION_DAYS)
+    days: set[date] = set()
+    for suffix in (".json", ".md", ".html"):
+        for path in out_dir.glob(f"*{suffix}"):
+            try:
+                days.add(date.fromisoformat(path.stem))
+            except ValueError:
+                continue
     removed: list[str] = []
-    for path in sorted(out_dir.glob("*.json")):
-        try:
-            day = date.fromisoformat(path.stem)
-        except ValueError:
-            continue
-        if day >= cutoff:
-            continue
+    for day in sorted(d for d in days if d < cutoff):
         for suffix in (".json", ".md", ".html"):
             (out_dir / f"{day.isoformat()}{suffix}").unlink(missing_ok=True)
         removed.append(day.isoformat())
@@ -185,6 +198,33 @@ def _index_entries(out_dir: Path) -> list[dict[str, Any]]:
         })
     entries.sort(key=lambda item: item["date"], reverse=True)
     return entries
+
+
+def _health_reasons(facts: dict[str, Any], report_day: date) -> list[str]:
+    """数据健康度：核心序列陈旧/缺失、批次非当日成功 → 报告应标降级。
+
+    容忍 1–2 天的发布节奏滞后（如 EFFR/SRF 次日更新）；超过 2 天或序列缺失
+    视为真实退化，避免「数据已停更但每天仍 exit 0」。
+    """
+    reasons: list[str] = []
+    for row in facts.get("freshness") or []:
+        if not row.get("core"):
+            continue
+        status = row.get("status")
+        if status == "missing":
+            reasons.append(f"核心序列 {row.get('series')} 缺失")
+        elif status == "lagged" and int(row.get("lag_days") or 0) > 2:
+            reasons.append(
+                f"核心序列 {row.get('series')} 滞后 {row.get('lag_days')} 天"
+            )
+    batch = facts.get("batch_status") or {}
+    batch_status = str(batch.get("status") or "missing")
+    if batch_status not in {"success", "ok"}:
+        reasons.append(f"最近批次状态 {batch_status}")
+    finished = str(batch.get("finished_at") or "")[:10]
+    if finished and finished < report_day.isoformat():
+        reasons.append(f"批次状态停留在 {finished}")
+    return reasons
 
 
 def run_report(
@@ -220,6 +260,16 @@ def run_report(
         )
         facts = _degraded_facts(day, exc)
         status = "degraded"
+    else:
+        reasons = _health_reasons(facts, day)
+        if reasons:
+            status = "degraded"
+            logger.warning(
+                "report.degraded_health",
+                report_date=day.isoformat(),
+                reasons=reasons,
+            )
+    facts["status"] = status
 
     narrative = build_narrative(facts)
     html_path = out_dir / f"{day.isoformat()}.html"

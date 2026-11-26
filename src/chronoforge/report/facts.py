@@ -30,15 +30,20 @@ from chronoforge.report.events import (
 )
 from chronoforge.report.freshness import build_freshness, build_gaps, classify_gaps
 from chronoforge.report.judgments import build_judgments, build_scorecard
+from chronoforge.report.market import build_etf_flow_chart, build_rates_chart
 from chronoforge.report.metrics import compute_metrics, to_pairs
 from chronoforge.report.rules import backtest_rules
 from chronoforge.report.tax_calendar import tax_period_dates
+from chronoforge.report.tga_sections import build_tga_facts
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 EXPORT_DATA_PATH = PROJECT_ROOT / "visualization" / "export_data.py"
 BATCH_STATUS_PATH = PROJECT_ROOT / "var" / "run" / "daily_update.json"
 REPORT_DIR = PROJECT_ROOT / "reports" / "daily_liquidity"
 _EXPORT_MODULE: Any | None = None
+
+# 图表统一展示起点；个别序列晚于该日期时按其最早可用数据处理。
+CHART_START = date(2021, 1, 1)
 
 
 def load_export_module() -> Any:
@@ -182,7 +187,7 @@ def _tax_effect(
 def _chart_series(payload: dict[str, Any], report_day: date,
                   rrp_zero: bool = False) -> dict[str, Any]:
     """图表数据子集（沿用站点现有序列形状，只做裁剪/换算）。"""
-    hist_start = report_day - timedelta(days=365 * 5)
+    hist_start = CHART_START
 
     def _window(block: dict[str, Any], start: date) -> dict[str, list[Any]]:
         pairs = [(t, v) for t, v in zip(
@@ -205,7 +210,7 @@ def _chart_series(payload: dict[str, Any], report_day: date,
     }
 
     pool = payload["weekly"]["three_pool"]
-    pool_start = report_day - timedelta(days=365 * 2)
+    pool_start = CHART_START
     pool_chart: dict[str, Any] = {
         "t": [t for t in pool["t"] if date.fromisoformat(t) >= pool_start],
     }
@@ -236,7 +241,7 @@ def _chart_series(payload: dict[str, Any], report_day: date,
     sofr = dict(to_pairs(payload["series"].get("SOFR")))
     effr = dict(to_pairs(payload["series"].get("EFFR")))
     common = sorted(set(sofr) & set(effr))
-    fund_start = report_day - timedelta(days=365)
+    fund_start = CHART_START
     spread_points = [
         (d, round((sofr[d] - effr[d]) * 100, 2)) for d in common if d >= fund_start
     ]
@@ -269,7 +274,7 @@ def _chart_series(payload: dict[str, Any], report_day: date,
     }
 
     tga = to_pairs(payload["tga"].get("daily"))
-    tga_start = report_day - timedelta(days=365)
+    tga_start = CHART_START
     tga_points = [(d, v) for d, v in tga if d >= tga_start]
     tax_dates = tax_period_dates(tga_start, report_day)
     next_tax = tax_period_dates(
@@ -301,6 +306,8 @@ def _chart_series(payload: dict[str, Any], report_day: date,
         "tga_daily": daily_chart,
         "tga_forecast": {"run_date": fc.get("run_date"), "scenarios": scenarios},
         "reserve_forecast": payload.get("reserve_forecast", {}).get("forecast", []),
+        "rates": build_rates_chart(payload, report_day),
+        "etf_flow": build_etf_flow_chart(payload, report_day),
     }
 
 
@@ -437,6 +444,35 @@ def build_facts(report_day: date, report_dir: Path | None = None) -> dict[str, A
             "detail": "未找到 var/run/daily_update.json；报告以各序列 as-of 为准",
         })
 
+    tga_block: dict[str, Any] | None
+    try:
+        tga_block = build_tga_facts(report_day)
+    except Exception as exc:  # 可选板块：任何失败都只降级为缺口，不阻断核心日报
+        tga_block = None
+        gaps.append({
+            "kind": "tga_forecast_missing",
+            "label": "TGA 预测板块不可用",
+            "detail": f"{type(exc).__name__}: {exc}",
+        })
+    if tga_block is not None:
+        stale = tga_block.get("stale") or {}
+        expired = stale.get("expired_horizons") or []
+        if stale.get("is_stale") or expired:
+            detail = (
+                f"预测数据截止 {tga_block['run']['data_cutoff_date']}，"
+                f"距报告日 {stale.get('stale_days')} 天"
+            )
+            if expired:
+                tags = "、".join(f"T+{h}" for h in expired)
+                detail += f"；已到期 horizon：{tags}"
+            gaps.append({
+                "kind": "tga_forecast_stale",
+                "label": "TGA 预测已过期",
+                "expected_asof": report_day.isoformat(),
+                "actual_asof": tga_block["run"]["data_cutoff_date"],
+                "detail": detail,
+            })
+
     classify_gaps(gaps, {str(item["dataset_id"]) for item in anomalies})
 
     facts: dict[str, Any] = {
@@ -453,6 +489,7 @@ def build_facts(report_day: date, report_dir: Path | None = None) -> dict[str, A
         "metrics": metrics,
         "rules": rules,
         "events": events,
+        "tga_report": tga_block,
         "h41_detail": payload.get("h41_detail", {}),
         "previous": load_previous_report(report_day, report_dir),
         "gaps": gaps,
