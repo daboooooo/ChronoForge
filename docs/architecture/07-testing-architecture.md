@@ -1,6 +1,11 @@
 # 07 — Testing Architecture
 
-依据：约束 §39/§40/§82.7；需求 §31
+| 项 | 值 |
+|---|---|
+| 文档类型 | 架构（Testing Architecture，对应约束 §82.7） |
+| 状态 | 生效（pytest 分层 + import-linter 已配置，pyproject.toml#L35） |
+| 依据 | docs/ArchitectureConstraints.md（§39/§40/§82.7）、docs/ChronoForge.md（需求 §31）、pyproject.toml、tests/ 实况 |
+| 最后核对 | 2026-11-27（对照 HEAD=410d3a8） |
 
 ## 1. 测试分层
 

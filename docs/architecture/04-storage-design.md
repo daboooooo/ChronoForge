@@ -1,18 +1,26 @@
 # 04 — Storage Design
 
-依据：需求 §26/§27；约束 §15/§16/§17
+| 项 | 值 |
+|---|---|
+| 文档类型 | 架构（Storage Design，对应约束 §82.4） |
+| 状态 | 生效（raw/canonical/meta 已实现；derived/features 层未实现，见 §1 标注） |
+| 依据 | docs/ChronoForge.md（需求 §26/§27）、docs/ArchitectureConstraints.md（§15/§16/§17）、storage/raw.py#L81、storage/canonical.py#L8、storage/meta.py#L84、storage/migrations/0001–0006 |
+| 最后核对 | 2026-11-27（对照 HEAD=410d3a8；布局对照 docs/事实基准.md §11） |
 
 ## 1. 总体布局
 
 ```
 data/
-├── raw/{source}/...            # Layer 1：不可变原始数据
-├── canonical/{type}/...        # Layer 2：统一模型
-├── derived/{domain}/...        # Layer 3：可重建派生数据
-└── features/{entity}/...       # Feature（不污染 canonical）
+├── raw/{source}/...            # Layer 1：不可变原始数据（已实现）
+├── canonical/{type}/...        # Layer 2：统一模型（已实现）
+├── derived/{domain}/...        # Layer 3：可重建派生数据（设计项，src 未实现）
+└── features/{entity}/...       # Feature（不污染 canonical）（设计项，src 未实现）
 meta/
-└── chronoforge.db              # SQLite：元数据 + 运行状态
+├── chronoforge.db              # SQLite：元数据 + 运行状态（已实现）
+└── query.duckdb                # DuckDB 视图目录（纯派生物，可删除重建，views.py）
 ```
+
+> 实现状态（2026-11-27）：`src/chronoforge/storage/` 仅含 raw / canonical / meta / views / consistency / migrations。派生数据当前由**脚本层**承载——`scripts/tga_store.py#L64` 的 `DerivedStore` 写读 `tga_daily_balance`（消费方 `src/chronoforge/report/tga_sections.py#L179`）；storage 协议层尚无 DerivedStore，接入 FeatureEngine 时按 §2 Derived/Features 设计补齐。
 
 ## 2. 各层设计
 
@@ -44,6 +52,8 @@ meta/
 | run_log | 见 08-failure-model.md §4 |
 | quality_flags | (record_key, quality_status, quality_reason) |
 | schema_versions | schema_version → 迁移记录（仅 SQLite DDL；Parquet 见 §7） |
+
+> 上表为设计基线六表；实现经 `storage/migrations/0001–0006` 追加了 quality_flags 解决标记、research snapshot、熔断状态、forecast_metadata、config_hash 等结构（详见 migrations 目录）。
 
 **并发约束**：SQLite 为单写者——pipeline 数据写入与元数据更新串行于单进程执行；同一 dataset 禁止并发 run（dataset 级锁 + 事务实现，违反即快速失败）。多任务并行需求触发演进路径见 10-evolution-strategy.md §6。
 

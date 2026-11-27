@@ -1,12 +1,18 @@
 # 01 — Architecture Overview
 
-依据：`docs/ChronoForge.md`（需求）、`docs/ArchitectureConstraints.md`（约束 §5/§7/§45/§46/§82.1）
+| 项 | 值 |
+|---|---|
+| 文档类型 | 架构（Architecture Overview，对应约束 §82.1） |
+| 状态 | 生效（数据源实现状态见 §1 行内标注） |
+| 依据 | docs/ChronoForge.md（需求 §1/§15/§28/§32/§45，编号已对照 2026-11-27 快照）、docs/ArchitectureConstraints.md（§5/§7/§45/§46/§82.1）、src/chronoforge/ 代码实况 |
+| 最后核对 | 2026-11-27（对照 HEAD=410d3a8；外部系统清单对照 docs/事实基准.md §3；需求章节编号 §1–§47 抽验有效） |
 
 ## 1. 系统定位（System Context）
 
 ChronoForge 是**本地优先（Local-first）、单机模块化（Modular Monolith）**的个人金融数据基础设施，服务于量化研究、回测与 AI Agent。
 
-- 外部系统：各数据源官方 API（Binance Spot/Futures、Deribit、CCXT、Yahoo、FRED、SEC EDGAR、CFTC、BLS、BEA、Fed、Polymarket、GDELT、RSS）
+- 外部系统（已实现 14 源，权威清单：`src/chronoforge/registry/service.py#L63-L137`，见 docs/事实基准.md §3）：Binance Spot、Binance Futures、Deribit、CCXT、Yahoo、FRED、SEC EDGAR、SoSoValue、Alternative.me、Coin Metrics、CoinMarketCap、U.S. Treasury Fiscal Data、U.S. Treasury Quarterly Refunding、NY Fed Markets
+- 外部系统（规划项，未实现）：CFTC、BLS、BEA、Federal Reserve、Polymarket、GDELT、RSS（需求 §3 白名单 P1/P2 源，设计意图保留）
 - 用户角色：研究者（CLI / Notebook / 查询 API）、AI Agent（同一查询 API）
 - 明确不在范围内：交易执行、实时生产系统、分布式部署
 

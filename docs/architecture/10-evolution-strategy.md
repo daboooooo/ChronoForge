@@ -1,6 +1,11 @@
 # 10 — Evolution Strategy
 
-依据：约束 §38/§65/§66/§70/§72/§80/§82.10；需求 §45/§47
+| 项 | 值 |
+|---|---|
+| 文档类型 | 架构（Evolution Strategy，对应约束 §82.10） |
+| 状态 | 生效 |
+| 依据 | docs/ArchitectureConstraints.md（§38/§65/§66/§70/§72/§80/§82.10/§85）、docs/ChronoForge.md（需求 §1/§36/§44/§45/§47） |
+| 最后核对 | 2026-11-27（对照 HEAD=410d3a8） |
 
 ## 1. 演进原则
 
@@ -49,5 +54,7 @@
 ## 8. 第一阶段交付边界
 
 P0 connector（Binance Spot/Futures、Deribit、CCXT、Yahoo、FRED、SEC EDGAR）+ 三层存储 + 质量门槛 + registry + 查询服务；P1（CFTC/BLS/BEA/Fed/Polymarket）与 P2（GDELT/RSS）按需求 §36 顺序扩展，架构无需变更。
+
+**实现状态（2026-11-27）**：P0 六源已全部实现并交付；实现过程另追加 7 个白名单外源（SoSoValue、Alternative.me、Coin Metrics、CoinMarketCap、treasury_fiscal、treasury_refunding、nyfed，共 14 源，见 docs/事实基准.md §3）；P1/P2 源仍未实现，扩展路径不变。
 
 **P0 完成定义（DoD）**：每个 connector 具备——官方文档核对记录、source_registry 注册、契约测试（fixture）通过、增量 checkpoint 冒烟通过；基础设施具备——01 §7 四条验收测试全部通过。

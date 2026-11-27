@@ -1,29 +1,36 @@
 # 05 — Data Pipeline
 
-依据：需求 §31/§37/§38/§44；约束 §26/§27/§28/§31/§32/§67/§68/§69
+| 项 | 值 |
+|---|---|
+| 文档类型 | 架构（Data Pipeline，对应约束 §82.5） |
+| 状态 | 生效（§1 阶段名与 runner.py 代码一致；§8 visualization 已实现） |
+| 依据 | docs/ChronoForge.md（需求 §31/§37/§38/§44）、docs/ArchitectureConstraints.md（§26/§27/§28/§31/§32/§67/§68/§69）、pipeline/runner.py#L922-L928（stage 装配） |
+| 最后核对 | 2026-11-27（对照 HEAD=410d3a8；阶段名对照 runner.py#L372/#L662/#L811；row_units 契约对照 D04 §1.1、D06 §3.1） |
 
 ## 1. Pipeline 阶段（单向）
 
+阶段名与代码一致（`pipeline/runner.py`：FetchStage → RawAppendStage → ValidateStage → NormalizeStage → CanonicalStage → QualityStage → RunLogStage，装配序 #L922-L928）：
+
 ```
-fetch ──► raw append ──► validate ──► normalize ──► canonical upsert ──► quality check ──► run_log
- (限流/重试)  (不可变)    (schema)    (→canonical)   (幂等去重)        (gap/dup)        (状态)
+fetch ──► raw_append ──► validate ──► normalize ──► canonical ──► quality ──► runlog
+ (限流/重试)  (不可变)    (schema)    (→canonical)   (幂等去重)    (gap/dup)     (状态)
 ```
 
 阶段由 `pipeline/` 编排，每阶段职责单一（约束 §36）：
 
 1. **fetch**：connector 按 capability 执行请求；限流/重试/分页在 connector 层（约束 §26/§28）
-2. **raw append**：原始响应先落盘再处理（crash-safe：重放从 raw 开始，不重打 API）
+2. **raw_append**：原始响应先落盘再处理（crash-safe：重放从 raw 开始，不重打 API）
 3. **validate**：schema / timestamp / null / range 校验（quality 模块）
 4. **normalize**：source schema → canonical schema，注入 provenance + 时间语义字段
-5. **canonical upsert**：按 natural key 幂等写入 Parquet 分区
-6. **quality check**：时间序列 expected/actual/missing interval 检测、duplicate 检测、OHLC 关系校验
-7. **run_log**：记录本次 run 全部指标（约束 §67）
+5. **canonical**：按 natural key 幂等写入 Parquet 分区（merge-rewrite upsert）
+6. **quality**：时间序列 expected/actual/missing interval 检测、duplicate 检测、OHLC 关系校验
+7. **runlog**：记录本次 run 全部指标（约束 §67）
 
 ## 2. 幂等与增量（约束 §31/§32）
 
 - **幂等**：同 input + 同参数重跑不产生重复记录——canonical 层 natural key upsert；raw 层按 (source, dataset, fetch_window, ingest_batch_id) 跳过已完成分片
 - **增量**：`checkpoints` 表记录 (source, dataset) → last_cursor（如 Binance fromId、FRED realtime_end）；重启从 checkpoint 续传
-- **重放**：`pipeline.replay(layer, dataset_id)` 可从 raw 重建 canonical、从 canonical 重建 derived（需求 §47 约束 5/6）
+- **重放**：`pipeline.replay(layer, dataset_id, ...)` 可从 raw 重建 canonical（实际签名含 meta/raw_store/canonical_store/connector/settings 注入参数，见 `src/chronoforge/pipeline/replay.py#L54-L64`；derived 层当前 NotImplementedError，待 FeatureEngine）（需求 §47 约束 5/6）
 
 ## 3. Connector 接入规范（需求 §37/§38/§44）
 

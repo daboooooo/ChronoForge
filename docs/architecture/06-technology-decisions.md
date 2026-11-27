@@ -1,6 +1,13 @@
 # 06 — Technology Decisions
 
-依据：约束 §43/§44/§56/§77/§78/§82.6。格式：Decision / Alternatives / Evidence / Trade-offs / Confidence。
+| 项 | 值 |
+|---|---|
+| 文档类型 | 架构（Technology Decisions，对应约束 §82.6） |
+| 状态 | 生效（D1–D9/D11/D12 已实现落地；D10 PROVISIONAL） |
+| 依据 | docs/ArchitectureConstraints.md（§43/§44/§56/§77/§78/§82.6）、pyproject.toml（httpx #L16、import-linter #L35） |
+| 最后核对 | 2026-11-27（对照 HEAD=410d3a8；D5/D8 经 pyproject.toml 与 connectors/ import 实况核验） |
+
+格式：Decision / Alternatives / Evidence / Trade-offs / Confidence。
 
 ## 决策总表
 
@@ -37,7 +44,7 @@
 - Trade-offs：双路径有映射重复——通过共享 canonical normalize 层收敛
 
 ### D8/D9 测试与静态检查 — HIGH
-- Evidence：约束 §39/§40/§56；import-linter 是 Python 生态成熟的分层依赖检查工具（官方文档），实现 architecture tests
+- Evidence：约束 §39/§40/§56；import-linter 是 Python 生态成熟的分层依赖检查工具（官方文档 https://import-linter.readthedocs.io/ 、仓库 https://github.com/RichardKav/import-linter ，核对 2026-11-27），实现 architecture tests（配置见 pyproject.toml#L35）
 - Trade-offs：无；工具链均低配置成本
 
 ### D10 APScheduler — PROVISIONAL

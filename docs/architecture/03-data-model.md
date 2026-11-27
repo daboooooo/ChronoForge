@@ -1,23 +1,31 @@
 # 03 — Data Model
 
-依据：需求 §4/§12/§28/§30/§33/§34；约束 §9/§10/§20/§57/§66
+| 项 | 值 |
+|---|---|
+| 文档类型 | 架构（Data Model，对应约束 §82.3） |
+| 状态 | 生效（类型清单以 §1 实现标注为准） |
+| 依据 | docs/ChronoForge.md（需求 §4/§12/§28/§30/§33/§34）、docs/ArchitectureConstraints.md（§9/§10/§20/§57/§66）、models/enums.py#L19-L54、models/base.py |
+| 最后核对 | 2026-11-27（对照 HEAD=410d3a8；类型域对照 docs/事实基准.md §4——32 类型 × 9 组） |
 
 ## 1. Canonical Types（核心数据模型）
 
-以 Canonical Type 为中心，不以 Source 为中心（需求 §47 约束 1/2）。全部类型定义于 `models/`，Pydantic v2。
+以 Canonical Type 为中心，不以 Source 为中心（需求 §47 约束 1/2）。全部类型定义于 `models/`，Pydantic v2。**实现基准：`CanonicalType` 枚举共 32 类型 × 9 组**（`src/chronoforge/models/enums.py#L19-L54`，完整清单见 docs/事实基准.md §4）。
 
 | 域 | Type | 说明 |
 |---|---|---|
 | Market | TICKER / TRADE / OHLCV / ORDERBOOK / FUNDING / OPEN_INTEREST | 行情基础 |
-| Derivatives | FUTURE / PERPETUAL / OPTION / IMPLIED_VOLATILITY / GREEKS | OPTION 独立于 TICKER；须拆解 underlying/expiry/strike/option_type（需求 §12） |
+| Derivatives | OPTION / IMPLIED_VOLATILITY / GREEKS | OPTION 独立于 TICKER；须拆解 underlying/expiry/strike/option_type（需求 §12）。FUTURE / PERPETUAL 为规划项（未实现，见需求 §4.2） |
 | Liquidation | LIQUIDATION_EVENT / LIQUIDATION_AGGREGATE | EVENT 独立于 TRADE；event_time 用交易所时间（需求 §9） |
 | Macro | NUMBER / FLOW / MACRO_EVENT | 必须保留 observation/release/revision 三时间（需求 §14/§15） |
+| Treasury / TGA | TREASURY_ACCOUNT_BALANCE / TREASURY_CASH_FLOW / TREASURY_DEBT_TRANSACTION / TREASURY_AUCTION / TREASURY_ANNOUNCEMENT | DTS 三表 + 拍卖 + 再融资公告；已实现（enums.py#L36-L41，TGA 契约变更追加；语义见 models/treasury.py#L1-L11） |
 | Fundamental | FUNDAMENTAL / FILING / DOCUMENT | 保留 filing_date、accepted_datetime、accession_number（需求 §16/§17） |
 | Positioning | POSITION / POSITION_AGGREGATE | participant_type 分类；COT net_position ≠ Binance OI（需求 §18） |
 | Prediction | PREDICTION_MARKET / PREDICTION_PRICE | 同时保存 price 与 implied_probability + 原始值（需求 §23） |
-| Text | TEXT_MESSAGE / TEXT_EVENT / SENTIMENT | SENTIMENT 属 Derived，不属 Raw（需求 §25） |
-| Reference | STRUCTURED / ENTITY / INSTRUMENT | 实体与工具主数据 |
+| Text | TEXT_MESSAGE / TEXT_EVENT | SENTIMENT 为规划项（未实现；按需求 §25 属 Derived，不属 Raw） |
+| Reference | ENTITY / INSTRUMENT | 实体与工具主数据；STRUCTURED 为规划项（未实现） |
 | Derived | DERIVED / FEATURE | 从上游计算，永远可重建 |
+
+> 上表未列 FUTURE / PERPETUAL / SENTIMENT / STRUCTURED 为已实现成员——代码中不存在这四个枚举成员（enums.py 实况，见 docs/事实基准.md §4 说明）。
 
 ## 2. Instrument Identity（三级结构，需求 §34；约束 §20）
 

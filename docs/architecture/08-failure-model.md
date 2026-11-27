@@ -1,6 +1,11 @@
 # 08 — Failure Model
 
-依据：约束 §27/§29/§30/§67/§68/§69/§82.8
+| 项 | 值 |
+|---|---|
+| 文档类型 | 架构（Failure Model，对应约束 §82.8） |
+| 状态 | 生效（熔断语义以 §3 实际实现为准） |
+| 依据 | docs/ArchitectureConstraints.md（§27/§29/§30/§67/§68/§69/§82.8）、pipeline/state.py#L21-L22（熔断）、config/settings.py#L81-L88（circuit_cooldown_s 默认 1800s） |
+| 最后核对 | 2026-11-27（对照 HEAD=410d3a8；RunStatus 六值对照 state.py#L30-L42） |
 
 ## 1. 错误分类（Error Taxonomy，约束 §29）
 
@@ -28,7 +33,7 @@
 - **checkpoint 续传**：(source, dataset) 粒度 last_cursor，重启从断点继续
 - **幂等重放**：任意阶段失败 → 从上一稳定层重放（raw 在则不重打 API）
 - **部分失败**：批量 run 中单 dataset 失败不影响其余，状态记 PARTIAL_SUCCESS，失败项可单独重跑
-- 禁止以无限 retry 掩盖真实故障：连续失败 N 次 → 熔断该 dataset 并置 FAILED
+- 禁止以无限 retry 掩盖真实故障：同一 dataset 连续 **3 次** FAILED → 熔断打开，后续 run 直接置 **CANCELLED**（state.py#L21-L22）；冷却期（`circuit_cooldown_s`，默认 1800s）后放行一次探测 run，成功复位、失败重新冷却（config/settings.py#L81-L88）
 
 ## 4. 可观测性（约束 §30/§67）
 

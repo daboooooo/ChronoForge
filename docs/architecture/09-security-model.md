@@ -1,16 +1,23 @@
 # 09 — Security Model
 
-依据：约束 §25/§59/§60/§61/§82.9；需求 §39/§40
+| 项 | 值 |
+|---|---|
+| 文档类型 | 架构（Security Model，对应约束 §82.9） |
+| 状态 | 生效（access_type 分级以 §1 实际 14 源为准） |
+| 依据 | docs/ArchitectureConstraints.md（§25/§58/§59/§60/§61/§82.9）、docs/ChronoForge.md（需求 §39/§40）、registry/service.py#L63-L137、security/redact.py、security/secret.py |
+| 最后核对 | 2026-11-27（对照 HEAD=410d3a8；access_type 对照 docs/事实基准.md §3） |
 
 ## 1. 数据源访问分级（需求 §39）
 
-source_registry 中每源记录 `access_type`：
+source_registry 中每源记录 `access_type`（实际 14 源，权威清单 registry/service.py#L63-L137）：
 
 | 级别 | 源 |
 |---|---|
-| PUBLIC | Binance / Deribit / Polymarket 公开行情端点、SEC data.sec.gov（需合规 User-Agent）、CFTC、GDELT |
-| PUBLIC_WITH_KEY | FRED（API key）、BLS |
+| PUBLIC | Binance Spot / Binance Futures / Deribit / CCXT / Yahoo / SEC data.sec.gov（需合规 User-Agent）/ Alternative.me / Coin Metrics Community / CoinMarketCap / U.S. Treasury Fiscal Data / U.S. Treasury Quarterly Refunding / NY Fed Markets |
+| PUBLIC_WITH_KEY | FRED（API key）、SoSoValue（缺 key → ConfigError） |
 | AUTHENTICATED | 第一阶段不使用 |
+
+规划项（未实现，接入时按需求 §39 重新核级）：CFTC、BLS（PUBLIC_WITH_KEY）、GDELT、Polymarket、BEA、Federal Reserve、RSS。
 
 第一阶段仅使用 public market-data endpoints（需求 §39）；免费 ≠ 无限制——rate_limit / historical_limit / license / redistribution_policy 全部录入 source_registry（需求 §40）。
 
@@ -29,7 +36,7 @@ source_registry 中每源记录 `access_type`：
 
 ## 4. Fair-Access 合规（需求 §39/§40）
 
-- SEC：请求携带合规 User-Agent，遵守 fair-access 频率规则（官方要求）
+- SEC：请求携带合规 User-Agent，遵守 fair-access 频率规则（官方要求；实际由 `CHRONOFORGE_SEC_CONTACT` 强制提供联系邮箱，缺省 → ConfigError）
 - 各源 rate limit 在 connector 层集中实现（约束 §28），并写入 source_registry
 - CFTC：避免过度访问；Binance/Deribit/Polymarket 优先 public endpoint
 
