@@ -1,5 +1,12 @@
 # kline_analysis K 线技术与图表形态分析架构
 
+| 项 | 值 |
+|---|---|
+| 文档类型 | 架构文档（kline_analysis 包的技术架构权威参考） |
+| 状态 | 生效 v3.4（与 chronoforge 依赖单向：chronoforge → kline_analysis，.importlinter 第三契约） |
+| 依据 | src/kline_analysis/ 包实况（analyzer/indicators/patterns/signals/structure） |
+| 最后核对 | 2026-11-27（台账 D7） |
+
 > **当前版本**: v3.4 (2026-09-12) | [版本历史](#十版本历史)
 
 本文档是 `kline_analysis` 项目的技术架构权威参考。

@@ -1,7 +1,7 @@
 # 统一报告生成入口脚本 · 设计文档
 
 日期：2026-11-26
-状态：设计已确认，待实施
+状态：**已实施**（2026-11-27 核对，台账 D8——`scripts/generate_report.py` 在位且超出 V1 范围：菜单注册 4 项报告，含 fdam（`generate_fdam_html.py`）与 fdam_card（`fdam_attention.py`）；`build_argv`/`ask`/`ask_yes` 与 §6 模块结构一致；单测 `tests/unit/test_generate_report.py` 已落地）
 
 ## 1. 目标与范围
 

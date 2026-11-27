@@ -1,5 +1,12 @@
 # FDAM：美联储双目标政策关注度模型
 
+| 项 | 值 |
+|---|---|
+| 文档类型 | 策略（模型规范 v1.0——数据采集/参数估计/文本校准） |
+| 状态 | 生效（对应实现 `scripts/fdam_attention.py`、`scripts/generate_fdam_html.py`） |
+| 依据 | scripts/fdam_attention.py、scripts/generate_fdam_html.py、reports/fdam/ |
+| 最后核对 | 2026-11-27（Phase 5 元信息块补齐，未逐条核对正文） |
+
 ## 数据采集清单、历史参数估计与文本动态校准规范
 
 **版本：** 1.0  

@@ -1,5 +1,12 @@
 # 凯利公式仓位管理 (Kelly Position Sizing) 参考
 
+| 项 | 值 |
+|---|---|
+| 文档类型 | 技术参考手册（研究参考——非正式设计文档） |
+| 状态 | 生效 v1.3（公式出处为正式文献，见 §1.1 完整引用） |
+| 依据 | Kelly (1956) BSTJ 36(4)、Thorp (1962/1967) 专著 |
+| 最后核对 | 2026-11-27（台账 D6/D7） |
+
 > **当前版本**:v1.3 (2026-09-12)
 
 本文档系统介绍**凯利公式(Kelly Criterion / Kelly Formula)** 在交易仓位管理中的数学原理、应用方法、参数估计、风险控制及实战案例。作为 [chart_patterns_reference.md](./01 chart_patterns_reference.md) 的补充参考,本手册聚焦于**头寸规模(Position Sizing)** 这一交易系统最关键的环节,供形态识别与信号系统的资金管理模块设计参考。
@@ -24,6 +31,8 @@
 ### 1.1 公式起源
 
 凯利公式由贝尔实验室数学家 **John L. Kelly Jr.** 于 1956 年在论文 *"A New Interpretation of Information Rate"* 中提出,最初用于解决香农信息论在长途电话噪声信道中的应用问题。后被 Edward Thorp 应用于二十一点赌博(《Beat the Dealer》, 1962),再推广至投资领域(《Beat the Market》, 1967)。
+
+> **文献完整引用（2026-11-27 补注,台账 D6）**:John L. Kelly Jr., "A New Interpretation of Information Rate", *Bell System Technical Journal*, Vol. 36, No. 4, pp. 917–926, 1956, DOI: 10.1002/j.1538-7305.1956.tb03809.x。Thorp 引用:《Beat the Dealer》(Random House, 1962)、《Beat the Market》(Random House, 1967)。
 
 在金融领域,Edward Thorp 将凯利公式从赌桌推广至股票市场(《Beat the Market》, 1967),并据此管理投资组合。市场上常将凯利思想与 Warren Buffett 的"集中投资"理念相联系(Hagstrom 在《The Warren Buffett Way》中曾就此解读),但 Buffett 本人未明确表示使用凯利公式。Renaissance Technologies 等顶级量化基金的具体方法未公开,外界对它们是否使用凯利框架仅属推测。
 

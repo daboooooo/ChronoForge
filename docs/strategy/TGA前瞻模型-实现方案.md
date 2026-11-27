@@ -1,5 +1,12 @@
 # TGA 前瞻模型 — ChronoForge 落地实现方案
 
+| 项 | 值 |
+|---|---|
+| 文档类型 | 策略（子系统实施设计，权威落地口径） |
+| 状态 | 生效（v1.6；Phase 4/5 已落地、Phase 6 部分完成——差距实况见 §1.2 快照说明与 §1.4 表后更新注） |
+| 依据 | scripts/tga_*.py、config/tga/、connectors/treasury_refunding.py、data/derived/tga_dm_tests、quality/rules.py |
+| 最后核对 | 2026-11-27（台账 D2/D3） |
+
 > **依据**：`docs/strategy/TGA前瞻模型.md`（下称"原规范"）
 > **落地仓库**：`/Users/horsenli/Works/ChronoForge`（下称"本仓库"）
 > **方案性质**：子系统实施设计，不是 PRD，不替代 D01–D10 冻结契约
@@ -64,6 +71,11 @@
 - 结论：模型当前只用于情景与事件解释；0.4.0 起 T+7 也在 Bonferroni 校正后显著劣于 Naive，所有档位都不构成可用预测。
 - 机器可读产物带 `output_type=scenario` / `usage=scenario_anchor` / `confidence=exploratory` / `drivers`；下游必须检查 `output_type`，不得按点位预测消费（§8.2）。
 
+> **数值出处（2026-11-27 补注，台账 D3）**：上列 DM/MAE 数值唯一出处为 backtest run `ad190f7cc4217f79`
+> （config_hash_v2 `v2:708d391e20e4bb81`，2023-11-01→2026-10-29 / stride 5）；机器产物 =
+> `data/derived/tga_dm_tests`（DM 统计量与 Bonferroni p 值）与 `data/derived/tga_forecast_eval`（按年分区逐 origin 误差），
+> 回测报告见 `reports/tga/`；重跑入口 `uv run python scripts/tga_backtest.py`。
+
 交付节奏：Phase 0 研究/契约变更 → Phase 1 数据接入 → Phase 2 历史重建（Model 0）→ Phase 3 基准预测（Model 1/2）→ Phase 4 中期与情景 → Phase 5 回测 → Phase 6 自动化与报告。每个 Phase 有独立退出条件，未通过不得进入下一阶段。
 
 ---
@@ -86,6 +98,8 @@
 | 测试 | unit/integration/architecture/quality/fixtures | 新类型与连接器沿用同一测试体系 |
 
 ### 1.2 当前剩余缺口
+
+> **快照说明（2026-11-27，台账 D2）**：本清单为 2026-11-02（Phase 3 收官）时点快照，按Phase 4/5 落地后实况已部分收敛——①② `treasury_refunding` connector 已实现且在 `DEFAULT_SOURCES`（`connectors/treasury_refunding.py`、D04 §4.13）；③ 60/90 天、多情景（`config/tga/scenarios.yaml` 含 triggers/key_drivers/usage/confidence）、回测（`scripts/tga_backtest.py`）已落地，**流动性导出（`tga_export_liquidity.py`）与每日自动化（`tga_daily.py`）仍未实现**；⑥ Q-TGA-010 仍未在 `quality/rules.py`（现 22 条规则，事实基准 §10）——refunding 解析失败告警待 Phase 6 收尾核。
 
 1. `treasury_fiscal` 已落地；`treasury_refunding` connector 与 source 注册尚未落地（Phase 4）。
 2. 5 个 Treasury Canonical Type 已落地（见 §4.1）；`treasury_refunding` 所需公告解析尚未实现。
@@ -125,6 +139,8 @@
 | `config/tga/calendar|scenarios|model`、`scripts/tga_forecast|backtest|report|daily|export_liquidity` | 部分完成（Phase 3） | `calendar.yaml`/`model.yaml`、`tga_forecast.py`、`tga_report.py` 已落地；`scenarios.yaml`、`tga_backtest/report 完整版/daily/export_liquidity` 未开始（Phase 4/5/6） |
 | Phase 3 基准预测 | 完成（2026-11-02） | 五组件预测引擎 + 聚合守恒 + ForecastStore + 日报 MVP；实跑 run `c1498dc3fdf05c76-r2`（0.3.0 旧逻辑，受 TGA-1 去重坍缩影响，数值不可比）；0.4.0 已修复 TGA-1 并重跑（最新 origin 2026-11-06 / cutoff 2026-11-02：T+7 846.80B / T+14 667.06B / T+30 839.26B / T+60 996.49B / T+90 730.97B，run `0148b1d017abf160`，config_hash_v2 `v2:708d391e20e4bb81`；原 2026-11-05 run `3349f9d395b9dd56-r2` 保留可追溯）；详见 §12 Phase 3 |
 | 测试 | 通过 | 1782 passed（含 TGA taxonomy/重建/预测/报告单测 39 项）；ruff（src/tests）/mypy/lint-imports 全绿，见 §11.6 |
+
+> **表后更新注（2026-11-27，台账 D2）**：本表为 2026-11-02（Phase 3 后）快照。与当前实况的差异：`treasury_refunding` 行→**完成**（D04 §4.13 已实现并入库 DEFAULT_SOURCES）；"部分完成（Phase 3）"行→`scenarios.yaml` 与 `tga_backtest.py` 已落地（Phase 4/5），`tga_daily.py`/`tga_export_liquidity.py` 仍缺（Phase 6），`tga_report.py` 已由顶层 `report/` 包 + `scripts/daily_liquidity_report.py`/`generate_report.py` 承载（脚本本体不再存在）；Q-TGA-010 仍未落地（见 §1.2 快照说明）。
 
 ---
 

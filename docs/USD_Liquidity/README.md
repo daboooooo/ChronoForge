@@ -2,6 +2,13 @@
 
 **Dollar Liquidity Research Knowledge Base**
 
+| 项 | 值 |
+|---|---|
+| 文档类型 | 知识库说明（离线研究知识库 README） |
+| 状态 | 生效（目录结构与文件清单 2026-11-27 对照实况一致；台账 D9） |
+| 依据 | docs/USD_Liquidity/ 目录实况（data/ 20 个 JSON、scripts/ 4 个、reports/ 4 个、assets/js/ 4 个） |
+| 最后核对 | 2026-11-27 |
+
 由五份美元流动性主题 PDF 全文整理构建的离线研究知识库：适合人类递进式学习、研究者查询验证、AI Agent 检索推理。
 
 - **来源**：`../pdf/` 下 5 份 PDF（共 49 页），全部逐页提取，无扫描页、无位图
@@ -54,7 +61,7 @@ start index.html
 ## 目录结构
 
 ```text
-GLM_5_3_flash/
+docs/USD_Liquidity/            # 知识库根目录（构建期曾名 GLM_5_3_flash，已迁入本仓库；2026-11-27 更正）
 ├── index.html                  # 离线知识库入口（file:// 可用）
 ├── assets/
 │   ├── css/main.css
@@ -90,7 +97,7 @@ GLM_5_3_flash/
 ## 重建流程
 
 ```bash
-cd GLM_5_3_flash
+cd docs/USD_Liquidity
 python3 scripts/build_knowledge_base.py   # 1. 合并知识点、生成覆盖矩阵与 data.js
 python3 scripts/validate_json.py          # 2. JSON 结构验证
 python3 scripts/validate_coverage.py      # 3. 覆盖率与引用验证
