@@ -53,12 +53,12 @@ from typing import Any
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
-from chronoforge.cli._wiring import open_meta
 from chronoforge.config.settings import Settings
 from chronoforge.logging import setup_logging
 from chronoforge.models.enums import CanonicalType
-from chronoforge.models.identity import partition_time_field
+from chronoforge.models.identity import decode_entity_dir, partition_time_field
 from chronoforge.registry.service import list_datasets
+from chronoforge.wiring import open_meta
 
 GroupKey = tuple[str, str, str]  # (canonical_type, entity_id, interval)
 
@@ -149,7 +149,7 @@ def scan_canonical(
         if len(rel) < 2 or not rel[1].startswith("entity="):
             skipped += 1
             continue
-        ctype, entity = rel[0], rel[1].removeprefix("entity=")
+        ctype, entity = rel[0], decode_entity_dir(rel[1].removeprefix("entity="))
         try:
             ct = CanonicalType(ctype)
         except ValueError:

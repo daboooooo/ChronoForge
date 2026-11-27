@@ -47,6 +47,7 @@ from typing import Any
 import duckdb
 
 from chronoforge.models.enums import CanonicalType
+from chronoforge.models.identity import encode_entity_dir
 from chronoforge.storage.canonical import CanonicalStoreImpl
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -188,7 +189,7 @@ def parse_table(text: str) -> list[dict[str, Any]]:
             raise ValueError(f"非法日期: {day} {mon} {year}")
 
         cells: dict[str, float | None] = {}
-        for col, tok in zip(_COLUMNS, cell_tokens):
+        for col, tok in zip(_COLUMNS, cell_tokens, strict=False):
             cells[col] = _parse_cell(tok)
 
         obs_date = datetime(year, _MONTHS[mon], day).date()
@@ -230,7 +231,7 @@ def _parse_cell(token: str) -> float | None:
 
 def existing_dates(data_dir: Path, entity: str) -> set[str]:
     """读取 entity 已落盘的 observation_time 集合（YYYY-MM-DD）。"""
-    ent_dir = data_dir / "canonical/FLOW" / f"entity={entity}"
+    ent_dir = data_dir / "canonical/FLOW" / f"entity={encode_entity_dir(entity)}"
     if not ent_dir.exists():
         return set()
     glob_path = ent_dir / "**/*.parquet"

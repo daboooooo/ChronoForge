@@ -84,6 +84,7 @@ EVENT_VOCABULARY: frozenset[str] = frozenset(
         "storage.cleanup_orphans",
         # quality / research / replay 域
         "research.snapshot_created",
+        "research.query_view_missing",  # 审计 C-A1：视图缺失降级空结果留痕
         "replay.finish",
         "run.finish",
     }

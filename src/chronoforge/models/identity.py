@@ -185,10 +185,35 @@ def partition_time_field(canonical_type: CanonicalType) -> str | None:
     return _TIME_FIELD_MAP.get(canonical_type)
 
 
+# ── entity 分区目录名编码 ─────────────────────────────────────────────
+
+# 审计 C-A1：hive 分区值含 `=` 时，DuckDB 的 hive 解析会丢失该键
+# （`entity=YAHOO:CL=F:SPOT` 解析不出 entity 列），与其他实体的 schema
+# 不一致 → 整个 type 的视图绑定失败（曾导致 OHLCV 查询静默返回空）。
+# 约定：实体值中的 `%` 与 `=` 在分区目录名中做 URL 风格转义；
+# DuckDB 对 hive 值自动 URL 解码，因此视图/查询层无需感知编码。
+
+
+def encode_entity_dir(entity_id: str) -> str:
+    """将 entity_id 编码为 hive 分区目录安全的值。
+
+    先转义 `%`（保证解码无歧义），再转义 `=`（hive 键值分隔符）。
+    DuckDB 对 hive 值自动 URL 解码，编码前后对外语义一致。
+    """
+    return entity_id.replace("%", "%25").replace("=", "%3D")
+
+
+def decode_entity_dir(dir_value: str) -> str:
+    """还原 encode_entity_dir 编码过的 entity 值（目录枚举/比对用）。"""
+    return dir_value.replace("%3D", "=").replace("%25", "%")
+
+
 __all__ = [
     "REVISION_TYPES",
     "_NATURAL_KEY_MAP",
     "_TIME_FIELD_MAP",
+    "decode_entity_dir",
+    "encode_entity_dir",
     "natural_key",
     "partition_time_field",
 ]

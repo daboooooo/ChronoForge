@@ -35,6 +35,7 @@ from typing import Any
 
 import duckdb
 import polars as pl
+import structlog
 
 from chronoforge.config.settings import DEFAULT_QUERY_MAX_ROWS
 from chronoforge.models.enums import CanonicalType
@@ -43,6 +44,8 @@ from chronoforge.storage.base import natural_key, partition_time_field
 # 审计 M-5：ENTITY/INSTRUMENT 无独立时间业务字段，时间列回退（canonical 层
 # 同以此字段做分区 fallback）
 _NO_TIME_FIELD_FALLBACK = "ingest_timestamp"
+
+_QUERY_LOGGER = structlog.get_logger()
 
 
 @dataclass(frozen=True)
@@ -140,7 +143,7 @@ class DuckDBQueryService:
             con: read_only DuckDB 连接（视图经 STORAGE-004 register_views 预注册）。
             registry: DatasetRegistry 实例（dataset_registry 表只读查询接口）。
             max_rows: 查询行数上限（READY-003/SR-10）；缺省取 Settings 的
-                DEFAULT_QUERY_MAX_ROWS。CLI 组合根（_wiring）未注入时即用缺省。
+                DEFAULT_QUERY_MAX_ROWS。组合根（wiring）未注入时即用缺省。
         """
         if max_rows < 1:
             raise ValueError(f"max_rows must be >= 1, got {max_rows}")
@@ -212,7 +215,14 @@ class DuckDBQueryService:
         # 规则 4：视图列白名单（列名来自 introspection）
         view_columns = self._get_view_columns(view_name)
         if view_columns is None:
-            # 视图未注册（数据未写入，STORAGE-004 惰性语义）→ 空结果
+            # 视图未注册（数据未写入，STORAGE-004 惰性语义）→ 空结果。
+            # 审计 C-A1：绑定失败已在 register_views 处抛错；此处缺视图
+            # 仅应为"该类型尚无数据"，仍记录告警以便排查。
+            _QUERY_LOGGER.warning(
+                "research.query_view_missing",
+                dataset_id=dataset_id,
+                view_name=view_name,
+            )
             return self._empty_result(entry, start_ts)
         if columns:
             unknown = [c for c in columns if c not in view_columns]

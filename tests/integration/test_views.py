@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pyarrow as pa
 import pyarrow.parquet as pq
+import pytest
 
 from chronoforge.models.enums import CanonicalType
 from chronoforge.storage.views import (
@@ -569,4 +570,79 @@ class TestMultiPartition:
         result = con.execute("SELECT COUNT(*) FROM ohlcv").fetchone()
         assert result[0] == 2
 
+        con.close()
+
+
+# ── 审计 C-A1 回归：hive entity 值转义与视图绑定 ────────────────────────
+
+
+class TestHivePartitionSafety:
+    """entity 分区值含 `=` 时 DuckDB hive 解析丢失该键 → 视图绑定失败。
+
+    修复约定：分区目录名经 encode_entity_dir 转义（`%3D`），DuckDB 自动
+    URL 解码；绑定失败必须抛错而非静默跳过（C-A1 曾致 OHLCV 查询静默空）。
+    """
+
+    @staticmethod
+    def _write_ohlcv_partition(root: Path, entity_dir_name: str) -> None:
+        ent_dir = root / "OHLCV" / entity_dir_name / "year=2026" / "month=01"
+        ent_dir.mkdir(parents=True, exist_ok=True)
+        table = pa.table({
+            "event_time": pa.array([datetime(2026, 1, 1)], type=pa.timestamp("us")),
+            "close": pa.array([1.0], type=pa.float64()),
+        })
+        pq.write_table(table, str(ent_dir / "part-0001.parquet"))
+
+    def test_encoded_equals_entity_binds_and_decodes(self, tmp_path) -> None:
+        """转义目录（CL%3DF）与普通目录共存：绑定成功且 entity 值透明还原。"""
+        import duckdb
+
+        data_dir = tmp_path / "data"
+        canonical = data_dir / "canonical"
+        canonical.mkdir(parents=True)
+        self._write_ohlcv_partition(canonical, "entity=YAHOO:CL%3DF:SPOT")
+        self._write_ohlcv_partition(canonical, "entity=CCXT-BINANCE:BTCUSDT:SPOT")
+
+        con = duckdb.connect()
+        register_views(con, str(data_dir))  # 不抛错
+        assert "ohlcv" in get_registered_view_names(con)
+        entities = {r[0] for r in con.execute(
+            "SELECT DISTINCT entity FROM ohlcv ORDER BY entity"
+        ).fetchall()}
+        assert entities == {"YAHOO:CL=F:SPOT", "CCXT-BINANCE:BTCUSDT:SPOT"}
+        n = con.execute(
+            "SELECT COUNT(*) FROM ohlcv WHERE entity = 'YAHOO:CL=F:SPOT'"
+        ).fetchone()
+        assert n[0] == 1
+        con.close()
+
+    def test_raw_equals_entity_raises_loudly(self, tmp_path) -> None:
+        """未转义的 `=` 实体目录与其他实体共存 → register_views 必须抛错。"""
+        import duckdb
+
+        data_dir = tmp_path / "data"
+        canonical = data_dir / "canonical"
+        canonical.mkdir(parents=True)
+        self._write_ohlcv_partition(canonical, "entity=YAHOO:CL=F:SPOT")
+        self._write_ohlcv_partition(canonical, "entity=CCXT-BINANCE:BTCUSDT:SPOT")
+
+        con = duckdb.connect()
+        with pytest.raises(RuntimeError, match="ohlcv"):
+            register_views(con, str(data_dir))
+        con.close()
+
+    def test_type_without_files_skips_lazily(self, tmp_path) -> None:
+        """无文件的 type 惰性跳过（不抛错），已有 type 正常注册。"""
+        import duckdb
+
+        data_dir = tmp_path / "data"
+        canonical = data_dir / "canonical"
+        canonical.mkdir(parents=True)
+        self._write_ohlcv_partition(canonical, "entity=X:SPOT")
+
+        con = duckdb.connect()
+        register_views(con, str(data_dir))  # number 等无文件类型不抛错
+        names = get_registered_view_names(con)
+        assert "ohlcv" in names
+        assert "number" not in names
         con.close()

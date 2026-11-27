@@ -110,12 +110,21 @@ def register_views(con: duckdb.DuckDBPyConnection, data_dir: str) -> None:
 def _try_register_view(
     con: duckdb.DuckDBPyConnection, view_name: str, select_sql: str
 ) -> None:
-    """尝试注册单个视图，绑定失败（分区目录不存在等）时跳过（惰性加载）。"""
+    """尝试注册单个视图。
+
+    仅「分区目录/文件不存在」可惰性跳过（数据写入后重新注册）；
+    其余绑定失败（hive 分区解析冲突、schema 不一致等）必须抛错——
+    静默跳过曾导致 OHLCV 视图缺失、查询静默返回空（审计 C-A1）。
+    """
     try:
         con.execute(f"CREATE OR REPLACE VIEW {view_name} AS {select_sql}")
-    except duckdb.Error:
+    except duckdb.IOException:
         # 找不到 parquet 文件 → 跳过（惰性，数据写入后重新注册）
         pass
+    except duckdb.Error as e:
+        raise RuntimeError(
+            f"视图 {view_name} 绑定失败（分区布局损坏或 schema 不一致）：{e}"
+        ) from e
 
 
 def _register_asof_views(
@@ -129,11 +138,17 @@ def _register_asof_views(
 
 
 def _view_bindable(con: duckdb.DuckDBPyConnection, select_sql: str) -> bool:
-    """只读探测视图 SELECT 能否绑定（与 CREATE VIEW 的绑定校验同源）。"""
+    """只读探测视图 SELECT 能否绑定（与 CREATE VIEW 的绑定校验同源）。
+
+    「文件不存在」返回 False（惰性语义：待注册视图尚无数据）；
+    其余绑定失败抛错（同 _try_register_view，审计 C-A1）。
+    """
     try:
         con.execute(f"SELECT * FROM ({select_sql}) LIMIT 0")
-    except duckdb.Error:
+    except duckdb.IOException:
         return False
+    except duckdb.Error as e:
+        raise RuntimeError(f"视图绑定探测失败（分区布局损坏或 schema 不一致）：{e}") from e
     return True
 
 

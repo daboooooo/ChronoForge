@@ -10,7 +10,8 @@
     python scripts/unregister_symbols.py --scan
 
     # 结合两种模式：先注销 json 中的，再扫描清理
-    python scripts/unregister_symbols.py --scan --unregister.json-json scripts/symbols/z_manual_unregister.json.json
+    python scripts/unregister_symbols.py --scan \
+        --unregister.json-json scripts/symbols/z_manual_unregister.json.json
 
 行为:
     - 读取 scripts/symbols/z_manual_unregister.json.json 中的 ticker 列表
@@ -29,8 +30,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from chronoforge.cli._wiring import open_meta
 from chronoforge.config.settings import Settings
+from chronoforge.models.identity import decode_entity_dir, encode_entity_dir
+from chronoforge.wiring import open_meta
 
 SYMBOLS_DIR = Path(__file__).resolve().parent / "symbols"
 
@@ -41,7 +43,7 @@ def load_unregister_list(path: Path) -> list[str]:
         print(f"错误: {path} 不存在", file=sys.stderr)
         sys.exit(1)
 
-    with open(path, "r", encoding="utf-8") as f:
+    with open(path, encoding="utf-8") as f:
         data = json.load(f)
 
     if not isinstance(data, list):
@@ -101,7 +103,7 @@ def has_canonical_data_for_dataset(
         for ct_dir in canonical_root.iterdir():
             if not ct_dir.is_dir() or ct_dir.name.startswith("."):
                 continue
-            entity_path = ct_dir / f"entity={entity_id}"
+            entity_path = ct_dir / f"entity={encode_entity_dir(entity_id)}"
             if entity_path.is_dir():
                 entity_dirs.append((ct_dir.name, entity_path))
 
@@ -118,7 +120,7 @@ def has_canonical_data_for_dataset(
                 for ep in ct_dir.iterdir():
                     if not ep.is_dir() or not ep.name.startswith("entity="):
                         continue
-                    dir_entity = ep.name[len("entity="):]
+                    dir_entity = decode_entity_dir(ep.name[len("entity="):])
                     if ident_clean in dir_entity or dir_entity.replace("/", "") in ident_clean:
                         entity_dirs.append((ct_dir.name, ep))
                         break
@@ -199,7 +201,7 @@ def delete_local_data(
         for ct_dir in canonical_root.iterdir():
             if not ct_dir.is_dir() or ct_dir.name.startswith("."):
                 continue
-            entity_dir = ct_dir / f"entity={entity_id}"
+            entity_dir = ct_dir / f"entity={encode_entity_dir(entity_id)}"
             if entity_dir.is_dir():
                 file_count = sum(1 for _ in entity_dir.rglob("part-*.parquet"))
                 import shutil
@@ -236,7 +238,7 @@ def prompt_delete(
     canonical_files = 0
     if canonical_root.is_dir():
         if entity_id:
-            entity_path = canonical_root / f"entity={entity_id}"
+            entity_path = canonical_root / f"entity={encode_entity_dir(entity_id)}"
             if entity_path.is_dir():
                 canonical_files += sum(1 for _ in entity_path.rglob("part-*.parquet"))
         # 回退：遍历所有 canonical type 查找 entity 包含 symbol 的目录
@@ -246,13 +248,15 @@ def prompt_delete(
             for ep in ct_dir.iterdir():
                 if not ep.is_dir() or not ep.name.startswith("entity="):
                     continue
-                dir_entity = ep.name[len("entity="):]
+                dir_entity = decode_entity_dir(ep.name[len("entity="):])
                 dir_entity_clean = dir_entity.replace("/", "")
                 # 匹配：entity_id 或 dataset_id symbol 部分是 dir_entity 的子串
                 if entity_id and entity_id in dir_entity_clean:
                     canonical_files += sum(1 for _ in ep.rglob("part-*.parquet"))
                     break
-                elif dir_entity_clean in dataset_id or dataset_id.replace("/", "") in dir_entity_clean:
+                elif dir_entity_clean in dataset_id or (
+                    dataset_id.replace("/", "") in dir_entity_clean
+                ):
                     canonical_files += sum(1 for _ in ep.rglob("part-*.parquet"))
                     break
 
@@ -265,15 +269,15 @@ def prompt_delete(
 
     parts = []
     if raw_files > 0:
-        parts.append("%d 个 raw 文件" % raw_files)
+        parts.append(f"{raw_files} 个 raw 文件")
     if canonical_files > 0:
-        parts.append("%d 个 canonical 文件" % canonical_files)
+        parts.append(f"{canonical_files} 个 canonical 文件")
 
     desc = "、".join(parts)
-    print("    存在本地数据: %s" % desc)
+    print(f"    存在本地数据: {desc}")
 
     while True:
-        resp = input("    是否删除 (%s)? [y/N]: " % desc).strip().lower()
+        resp = input(f"    是否删除 ({desc})? [y/N]: ").strip().lower()
         if resp in ("y", "yes"):
             return True
         elif resp in ("n", "no", ""):
@@ -337,7 +341,7 @@ def unregister_symbols(
             conn.execute(
                 "DELETE FROM dataset_registry WHERE dataset_id = ?", (ds_id,)
             )
-            print("  已删除注册: %s (source=%s)" % (ds_id, td["source_id"]))
+            print(f"  已删除注册: {ds_id} (source={td['source_id']})")
 
         conn.commit()
 
@@ -473,11 +477,11 @@ def main() -> int:
                 print("\n所有已注册 dataset 均有 canonical 数据")
                 return 0
 
-            print("\n发现 %d 个已注册但无 canonical 数据的 dataset:" % len(no_data))
+            print(f"\n发现 {len(no_data)} 个已注册但无 canonical 数据的 dataset:")
             for ds in no_data:
                 print(
-                    "  %s (source=%s, type=%s)"
-                    % (ds["dataset_id"], ds["source_id"], ds["canonical_type"])
+                    f"  {ds['dataset_id']} (source={ds['source_id']}, "
+                    f"type={ds['canonical_type']})"
                 )
 
             while True:
@@ -506,17 +510,17 @@ def main() -> int:
                     "DELETE FROM dataset_registry WHERE dataset_id = ?", (ds_id,)
                 )
 
-                print("  已注销: %s (source=%s)" % (ds_id, source_id))
+                print(f"  已注销: {ds_id} (source={source_id})")
 
                 if not args.no_delete:
                     if args.auto_delete:
                         delete_local_data(data_dir, source_id, ds_id, entity_id)
-                        print("  [%s] 本地数据已删除" % ds_id)
+                        print(f"  [{ds_id}] 本地数据已删除")
                     else:
-                        print("  [%s] 本地: 0 raw + 0 canonical" % ds_id)
+                        print(f"  [{ds_id}] 本地: 0 raw + 0 canonical")
                         if prompt_delete(conn, data_dir, source_id, ds_id, entity_id):
                             delete_local_data(data_dir, source_id, ds_id, entity_id)
-                            print("  [%s] 本地数据已删除" % ds_id)
+                            print(f"  [{ds_id}] 本地数据已删除")
 
             conn.commit()
             print(f"\n共注销 {len(no_data)} 个 dataset")

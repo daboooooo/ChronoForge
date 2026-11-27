@@ -54,6 +54,7 @@ from zoneinfo import ZoneInfo
 import duckdb
 import numpy as np
 
+from chronoforge.models.identity import decode_entity_dir, encode_entity_dir
 from kline_analysis.analyzer.cli import create_default_pipeline
 from kline_analysis.analyzer.replay import ReplayEngine, ReplayPattern
 from kline_analysis.analyzer.storage import PatternStore
@@ -390,7 +391,11 @@ class EntityIndex:
         root = data_dir / "canonical" / "OHLCV"
         self.root = root
         self.entities = (
-            sorted(p.name[len("entity=") :] for p in root.glob("entity=*") if p.is_dir())
+            sorted(
+                decode_entity_dir(p.name[len("entity=") :])
+                for p in root.glob("entity=*")
+                if p.is_dir()
+            )
             if root.exists()
             else []
         )
@@ -422,7 +427,7 @@ class EntityIndex:
         return None, f"canonical entity 目录不唯一: {matches[:5]}"
 
     def glob(self, entity: str) -> str:
-        return str(self.root / f"entity={entity}" / "**" / "*.parquet")
+        return str(self.root / f"entity={encode_entity_dir(entity)}" / "**" / "*.parquet")
 
 
 class LocalOHLCVSource:
@@ -1191,7 +1196,10 @@ def render_markdown(
             [
                 f"## 当前信号（需关注执行，Top {len(current_signals)}）",
                 "",
-                "> 当前信号包括：确认期内的形态（`confirmation_pending=True`）以及突破后未到期（`first_seen_time + 合理持有期 > 当前时间`）的信号。",
+                (
+                    "> 当前信号包括：确认期内的形态（`confirmation_pending=True`）"
+                    "以及突破后未到期（`first_seen_time + 合理持有期 > 当前时间`）的信号。"
+                ),
                 "",
                 _md_table(
                     [
@@ -1860,7 +1868,8 @@ def render_html(
         status_cell = ""
         if is_current:
             status_txt = "🔴 确认中" if sig.get("confirmation_pending") else "⚠️ 有效期内"
-            status_cell = f'<td class="muted">{_esc(status_txt + (f" · {note}" if note else ""))}</td>'
+            status_full = status_txt + (f" · {note}" if note else "")
+            status_cell = f'<td class="muted">{_esc(status_full)}</td>'
         row = (
             "<tr>"
             f'<td class="num">{idx}</td>'
@@ -1910,8 +1919,6 @@ def render_html(
         )
     else:
         historical_signal_table = ''
-
-    signal_table = current_signal_table + historical_signal_table
 
     # 形态榜
     pattern_rows = []

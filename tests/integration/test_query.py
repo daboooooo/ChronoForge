@@ -554,7 +554,7 @@ class TestRowLimit:
         assert result.truncated is False
 
     def test_default_max_rows_from_settings_constant(self, tmp_stores) -> None:
-        """缺省上限取 Settings 单一事实源（_wiring 不注入即生效），默认上限不误伤小结果。"""
+        """缺省上限取 Settings 单一事实源（wiring 不注入即生效），默认上限不误伤小结果。"""
         default = inspect.signature(DuckDBQueryService.__init__).parameters[
             "max_rows"
         ].default

@@ -35,6 +35,7 @@ from chronoforge.storage.base import (
     REVISION_TYPES,
     DriftFinding,
     UpsertStats,
+    encode_entity_dir,
     natural_key,
     partition_time_field,
 )
@@ -798,9 +799,12 @@ class CanonicalStoreImpl:
         """生成分区目录路径。
 
         格式：{data_dir}/canonical/{type}/entity={id}/year={YYYY}/month={MM}/
+
+        entity 值经 encode_entity_dir 转义（审计 C-A1：`=` 会破坏 hive 解析），
+        DuckDB 读取时自动 URL 解码，对外语义不变。
         """
         return Path(self.data_dir) / "canonical" / canonical_type.value / (
-            f"entity={entity_id}"
+            f"entity={encode_entity_dir(entity_id)}"
         ) / f"year={year}" / f"month={month}"
 
     def _partition_files(self, partition_path: Path) -> list[Path]:

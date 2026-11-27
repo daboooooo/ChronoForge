@@ -26,6 +26,12 @@ from chronoforge.models.identity import (
     REVISION_TYPES as REVISION_TYPES,
 )
 from chronoforge.models.identity import (
+    decode_entity_dir as decode_entity_dir,
+)
+from chronoforge.models.identity import (
+    encode_entity_dir as encode_entity_dir,
+)
+from chronoforge.models.identity import (
     natural_key as natural_key,
 )
 from chronoforge.models.identity import (

@@ -27,8 +27,9 @@ import duckdb
 import numpy as np
 import pandas as pd
 
-from chronoforge.cli._wiring import open_meta, open_query_service
+from chronoforge.wiring import open_meta, open_query_service
 from chronoforge.config.settings import Settings
+from chronoforge.models.identity import encode_entity_dir
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SITE_DIR = Path(__file__).resolve().parent
@@ -180,7 +181,7 @@ def load_ohlcv(
     data_dir: Path, entity: str, start: datetime | None, interval: str = "1d"
 ) -> pd.Series:
     """直读 OHLCV canonical 分区（只读；固定 interval，避免日内 bar 混入日线）。"""
-    pattern = str(data_dir / "canonical" / "OHLCV" / f"entity={entity}" / "**" / "*.parquet")
+    pattern = str(data_dir / "canonical" / "OHLCV" / f"entity={encode_entity_dir(entity)}" / "**" / "*.parquet")
     con = duckdb.connect()
     try:
         df = con.execute(

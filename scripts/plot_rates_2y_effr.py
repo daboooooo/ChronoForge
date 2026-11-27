@@ -45,8 +45,9 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from chronoforge.cli._wiring import open_meta, open_query_service  # noqa: E402
 from chronoforge.config.settings import Settings  # noqa: E402
+from chronoforge.models.identity import encode_entity_dir  # noqa: E402
+from chronoforge.wiring import open_meta, open_query_service  # noqa: E402
 
 # ── 路径锚定 ─────────────────────────────────────────────────────────
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -115,7 +116,7 @@ def load_yahoo(data_dir: Path, entity_id: str, start: datetime | None) -> pd.Ser
     """直读 Yahoo 日频 canonical 分区（只读，绕过无法注册的全局 ohlcv 视图）。"""
     import duckdb
 
-    pattern = f"{data_dir}/canonical/OHLCV/entity={entity_id}/**/*.parquet"
+    pattern = f"{data_dir}/canonical/OHLCV/entity={encode_entity_dir(entity_id)}/**/*.parquet"
     con = duckdb.connect()
     try:
         df = con.execute(
