@@ -5,7 +5,7 @@
 - DTS Table I/II/IIIA/IIIB/IV/V
 - Treasury 拍卖结果/未来公告
 
-所有 dataset 使用 underscore 命名（与现有 registry/_get_config 前缀约定一致）。
+所有 dataset 使用 underscore 命名（与现有 registry/get_config 前缀约定一致）。
 available_from 取 Phase 0 实测值（docs/tga/data_coverage.json），不估值。
 
 用法：
@@ -19,9 +19,9 @@ import argparse
 import sys
 from typing import Any
 
-from chronoforge.cli._wiring import open_meta
 from chronoforge.config.settings import Settings
 from chronoforge.registry.service import add_dataset, bootstrap_defaults, get_dataset
+from chronoforge.wiring import open_meta
 
 # (dataset_id, canonical_type, entity_id, params, available_from, continuity_model)
 _SPECS: tuple[tuple[str, str, str, dict[str, Any], str | None, str], ...] = (
@@ -117,7 +117,9 @@ def main() -> int:
     failed = 0
     for dataset_id, ctype, entity, params, available_from, continuity in _SPECS:
         existing = get_dataset(meta, dataset_id)
-        source_id = "treasury_refunding" if dataset_id.startswith("treasury_refunding_") else "treasury_fiscal"
+        source_id = ("treasury_refunding"
+                     if dataset_id.startswith("treasury_refunding_")
+                     else "treasury_fiscal")
         frequency = "1Q" if dataset_id.startswith("treasury_refunding_") else "1d"
         try:
             if args.dry_run:

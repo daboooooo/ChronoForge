@@ -6,7 +6,7 @@
 - SOMA 持仓 9 个分项（USD 原值，周频，asOfDate=周三）
 
 命名与参数风格对齐既有 registry 约定（underscore dataset_id + 前缀
-`nyfed_`，_get_config 按前缀分配全窗口窗口语义）。
+`nyfed_`，get_config 按前缀分配全窗口窗口语义）。
 available_from 取 API 实测最早日期，不估值。
 
 用法：
@@ -20,9 +20,9 @@ import argparse
 import sys
 from typing import Any
 
-from chronoforge.cli._wiring import open_meta
 from chronoforge.config.settings import Settings
 from chronoforge.registry.service import add_dataset, bootstrap_defaults, get_dataset
+from chronoforge.wiring import open_meta
 
 # (dataset_id, canonical_type, entity_id, params, frequency, available_from, continuity)
 _SPECS: tuple[tuple[str, str, str, dict[str, Any], str, str | None, str], ...] = (

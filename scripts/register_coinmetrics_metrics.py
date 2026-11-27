@@ -14,12 +14,12 @@
     available_from 一律取源端实际最早可回溯日（实测核对，非估值）。
 
 行为:
-    - 注册前先 _get_config 预检窗口合法性 + get_dataset 检测是否已注册，
+    - 注册前先 get_config 预检窗口合法性 + get_dataset 检测是否已注册，
       已存在则跳过（幂等，可重复执行）
     - 已存在但 available_from 与 spec 不一致（元数据漂移）→ 同一 upsert 对齐，
       计入"已更新"
     - 执行后输出汇总统计（新增/已存在/已更新/失败），失败退出码 1
-    - 窗口语义由 windows._get_config 的 coinmetrics_ 前缀回退解析
+    - 窗口语义由 windows.get_config 的 coinmetrics_ 前缀回退解析
       （全窗口 diff，同 fred_series）
 
 用法:
@@ -33,15 +33,15 @@ from __future__ import annotations
 import argparse
 import sys
 
-from chronoforge.cli._wiring import open_meta
 from chronoforge.config.settings import Settings
-from chronoforge.pipeline.windows import _get_config
+from chronoforge.pipeline.windows import get_config
 from chronoforge.registry.service import (
     RegistryStoreLike,
     add_dataset,
     bootstrap_defaults,
     get_dataset,
 )
+from chronoforge.wiring import open_meta
 
 # (dataset_id, entity_id, params, available_from, desc)
 _SPECS: tuple[tuple[str, str, dict[str, str], str, str], ...] = (
@@ -156,7 +156,7 @@ def register(dry_run: bool, verbose: bool) -> int:
     for ds_id, entity_id, params, available_from, desc in _SPECS:
         try:
             # 校验 dataset_id 可被窗口配置解析（否则 backfill 阶段才炸）
-            _get_config(ds_id)
+            get_config(ds_id)
 
             existing = get_dataset(meta, ds_id) if meta is not None else None
             if existing is not None:

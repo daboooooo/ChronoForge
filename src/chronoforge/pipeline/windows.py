@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     pass
 
 
-# OHLCV/klines 类型词元（dataset_id 语义回退用，_get_config 引用）
+# OHLCV/klines 类型词元（dataset_id 语义回退用，get_config 引用）
 _TYPE_TOKEN_RE = re.compile(r"(?:^|[-_:])(ohlcv|klines)(?:[-_:]|$)", re.IGNORECASE)
 
 # ---------------------------------------------------------------------------
@@ -241,7 +241,7 @@ def _format_cursor(dt: datetime) -> str:
     return dt.isoformat()
 
 
-def _get_config(dataset_id: str) -> dict[str, int | str]:
+def get_config(dataset_id: str) -> dict[str, int | str]:
     """获取数据集窗口配置。
 
     显式表优先；表外 dataset_id 按 ID 中的类型词元做语义回退
@@ -360,7 +360,7 @@ def plan_chunks(
     Raises:
         ValueError: dataset_id 不在配置表中 / cursor 格式无效
     """
-    config = _get_config(job.dataset_id)
+    config = get_config(job.dataset_id)
     overlap_seconds = config["overlap_seconds"]
     chunk_size_seconds = _effective_chunk_size(config, job.params, chunk_bars)
 
@@ -546,7 +546,7 @@ def resolve_window_span(
     Raises:
         ValueError: dataset_id 不在配置表中
     """
-    config = _get_config(dataset_id)
+    config = get_config(dataset_id)
     chunk = _effective_chunk_size(config, params or {}, chunk_bars)
     if chunk == "full_window":
         return None

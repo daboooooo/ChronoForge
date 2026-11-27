@@ -9,11 +9,11 @@
       动态发现，1 次 API 调用）
 
 行为:
-    - 注册前先 _get_config 预检窗口合法性 + get_dataset 检测是否已注册，
+    - 注册前先 get_config 预检窗口合法性 + get_dataset 检测是否已注册，
       已存在则跳过（幂等，可重复执行）
     - available_from = 注册日往前 30 天（demo 计划实测回看边界）
     - 执行后分组输出汇总统计（新增/已存在/失败），任一失败退出码 1
-    - 窗口语义由 windows._get_config 的 sosovalue_ 前缀回退解析
+    - 窗口语义由 windows.get_config 的 sosovalue_ 前缀回退解析
       （全窗口 diff，同 fred_series）
 
 用法:
@@ -30,15 +30,15 @@ import sys
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from chronoforge.cli._wiring import open_meta
 from chronoforge.config.settings import Settings
 from chronoforge.connectors.sosovalue import SoSoValueConnector
-from chronoforge.pipeline.windows import _get_config
+from chronoforge.pipeline.windows import get_config
 from chronoforge.registry.service import (
     add_dataset,
     bootstrap_defaults,
     get_dataset,
 )
+from chronoforge.wiring import open_meta
 
 # 汇总指标 → canonical 类型（日流量 → FLOW，累计/存量 → NUMBER）
 _SUMMARY_METRICS: dict[str, str] = {
@@ -174,7 +174,7 @@ def register(
         ds_id = spec["dataset_id"]
         try:
             # 校验 dataset_id 可被窗口配置解析（否则 backfill 阶段才炸）
-            _get_config(ds_id)
+            get_config(ds_id)
 
             if meta is not None and get_dataset(meta, ds_id) is not None:
                 existed += 1

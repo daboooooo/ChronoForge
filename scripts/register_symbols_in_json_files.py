@@ -11,7 +11,7 @@
 行为:
     - 注册前先 get_dataset 检测是否已注册，已存在则跳过（幂等，可重复执行）
     - 执行后按文件输出汇总统计（新增/已存在/失败），任一失败退出码 1
-    - FRED 的 fred_series_{ID} 窗口语义由 windows._get_config 的 fred_ 前缀
+    - FRED 的 fred_series_{ID} 窗口语义由 windows.get_config 的 fred_ 前缀
       回退解析（全窗口 diff，同 fred_series）
 
 用法:
@@ -27,17 +27,18 @@ import argparse
 import json
 import re
 import sys
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
-from chronoforge.cli._wiring import open_meta
 from chronoforge.config.settings import Settings
-from chronoforge.pipeline.windows import _get_config
+from chronoforge.pipeline.windows import get_config
 from chronoforge.registry.service import (
     add_dataset,
     bootstrap_defaults,
     get_dataset,
 )
+from chronoforge.wiring import open_meta
 
 SYMBOLS_DIR_DEFAULT = Path(__file__).resolve().parent / "symbols"
 
@@ -161,7 +162,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--only", type=str, nargs="+", default=None,
         metavar="FILE",
-        help="只处理指定清单文件（如 --only z_manual_yahoo_symbols.json.json z_manual_fred_symbols.json.json）",
+        help=("只处理指定清单文件（如 --only z_manual_yahoo_symbols.json.json "
+              "z_manual_fred_symbols.json.json）"),
     )
     parser.add_argument(
         "--dry-run", action="store_true", help="仅打印计划，不写入注册表",
@@ -217,7 +219,7 @@ def register_all(
 
             try:
                 # 校验 dataset_id 可被窗口配置解析（否则 backfill 阶段才炸）
-                _get_config(ds_id)
+                get_config(ds_id)
 
                 existing = get_dataset(meta, ds_id) if meta is not None else None
                 if existing is not None:
