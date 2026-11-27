@@ -238,7 +238,10 @@ def render_toc(toc) -> str:
             j = i + 1
             subs = []
             while j < len(toc) and toc[j][0] == 2:
-                subs.append(f'<li><a href="#{toc[j][2]}">{html.escape(toc[j][1], quote=False)}</a></li>')
+                subs.append(
+                    f'<li><a href="#{toc[j][2]}">'
+                    f'{html.escape(toc[j][1], quote=False)}</a></li>'
+                )
                 j += 1
             if subs:
                 out.append(f'<li class="toc-sec"><a href="#{hid}">{label}</a>'
@@ -258,7 +261,7 @@ def render_toc(toc) -> str:
 
 # raw string: backslashes below are kept verbatim so the JS string literals
 # '\\[' and '\\(' reach KaTeX auto-render intact.
-PAGE_TEMPLATE = r"""<!DOCTYPE html>
+PAGE_TEMPLATE = (r"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -278,7 +281,8 @@ PAGE_TEMPLATE = r"""<!DOCTYPE html>
 html{scroll-behavior:smooth}
 body{
   margin:0; background:var(--bg); color:var(--ink);
-  font:16px/1.75 "PingFang SC","Hiragino Sans GB","Microsoft YaHei",-apple-system,"Segoe UI",sans-serif;
+  font:16px/1.75 "PingFang SC","Hiragino Sans GB","Microsoft YaHei",-apple-system,"""
+    r""""Segoe UI",sans-serif;
 }
 .hero{
   background:linear-gradient(135deg,#0b2239 0%,#123a5c 62%,#1b4a70 100%);
@@ -316,7 +320,8 @@ h1.doc-title{
   text-transform:uppercase; font-weight:600;
 }
 .toc-list{list-style:none; margin:0; padding:0; font-size:.85rem}
-.toc-list a{display:block; padding:4px 8px; border-radius:6px; color:var(--muted); text-decoration:none}
+.toc-list a{display:block; padding:4px 8px; border-radius:6px;"""
+    r""" color:var(--muted); text-decoration:none}
 .toc-list a:hover{background:#eef2f6; color:var(--navy)}
 .toc-sec > a{font-weight:600; color:var(--navy)}
 .toc-sub{list-style:none; margin:2px 0 8px; padding-left:12px; border-left:2px solid var(--line)}
@@ -334,7 +339,8 @@ h1.doc-title{
 .content h4{font-size:1.02rem; margin:1.5em 0 .6em}
 .table-wrap{overflow-x:auto; margin:1.2em 0; border:1px solid var(--line); border-radius:10px}
 table{border-collapse:collapse; width:100%; font-size:.86rem; line-height:1.55}
-th{background:var(--navy); color:#fff; text-align:left; padding:9px 12px; font-weight:600; white-space:nowrap}
+th{background:var(--navy); color:#fff; text-align:left; padding:9px 12px;"""
+    r""" font-weight:600; white-space:nowrap}
 td{padding:8px 12px; border-top:1px solid var(--line); vertical-align:top}
 tbody tr:nth-child(even){background:#f7f9fb}
 code{
@@ -351,11 +357,13 @@ hr{border:0; border-top:1px solid var(--line); margin:2.5em 0}
 ul,ol{padding-left:1.6em}
 li{margin:.3em 0}
 strong{color:var(--navy)}
-.badge{display:inline-block; font-size:.72rem; font-weight:700; padding:.15em .65em; border-radius:999px; letter-spacing:.05em}
+.badge{display:inline-block; font-size:.72rem; font-weight:700; padding:.15em .65em;"""
+    r""" border-radius:999px; letter-spacing:.05em}
 .badge.p0{background:#fde8e4; color:#a4362a}
 .badge.p1{background:#e3edfb; color:#1d4ed8}
 .badge.p2{background:#e9edf1; color:#55606c}
-.doc-footer{margin-top:3em; padding-top:1.2em; border-top:1px solid var(--line); color:var(--muted); font-size:.8rem}
+.doc-footer{margin-top:3em; padding-top:1.2em; border-top:1px solid var(--line);"""
+    r""" color:var(--muted); font-size:.8rem}
 .toc-mobile{display:none}
 @media (max-width:1080px){
   .page{grid-template-columns:1fr; padding:16px}
@@ -395,6 +403,7 @@ __HERO__
 </body>
 </html>
 """
+)
 
 
 def main() -> None:

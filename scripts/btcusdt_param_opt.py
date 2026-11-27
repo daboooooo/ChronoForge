@@ -16,7 +16,6 @@ import itertools
 
 import btcusdt_mean_reversion_backtest as bt
 
-
 # ── 网格 ────────────────────────────────────────────────────────────
 
 GRID_SIGNAL = {
@@ -79,12 +78,12 @@ def main() -> None:
 
     done = 0
     for sig_vals in itertools.product(*GRID_SIGNAL.values()):
-        sig_params = dict(zip(sig_keys, sig_vals))
+        sig_params = dict(zip(sig_keys, sig_vals, strict=False))
         signals = bt.compute_signals(df, **sig_params)
         train_sig = sub_signals(signals, 0, split_idx)
         val_sig = sub_signals(signals, split_idx)
         for ratio_vals in itertools.product(*GRID_RATIO.values()):
-            ratio_params = dict(zip(ratio_keys, ratio_vals))
+            ratio_params = dict(zip(ratio_keys, ratio_vals, strict=False))
             tr = bt.run_backtest(train_sig, initial_capital=INITIAL_CAPITAL, **ratio_params)
             va = bt.run_backtest(val_sig, initial_capital=INITIAL_CAPITAL, **ratio_params)
             results.append({

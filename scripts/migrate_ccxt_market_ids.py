@@ -33,8 +33,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from chronoforge.cli._wiring import open_meta
 from chronoforge.config.settings import Settings
+from chronoforge.wiring import open_meta
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SOURCE_ID = "ccxt"

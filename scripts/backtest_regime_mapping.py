@@ -410,13 +410,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  段落样本 n={epi['n']}  mean={epi['mean_pct']:+.2f}%  "
               f"win={epi['win_rate_pct']}%")
     if args.d2y_split:
-        print(f"  子类型拆分：")
+        print("  子类型拆分：")
         for k, s in result["subtype_stats"].items():
             if s.get("n"):
                 print(f"    {k:12s} n={s['n']:4d}  mean={s['mean_pct']:+.2f}%  "
                       f"win={s['win_rate_pct']}%")
     if args.scan:
-        print(f"  阈值敏感性：")
+        print("  阈值敏感性：")
         for row in result["scan"]:
             s = row["condition"]
             print(f"    ±{row['thr_bp']:.0f}bp: n={s.get('n',0)} "

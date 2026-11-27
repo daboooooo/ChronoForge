@@ -44,8 +44,8 @@ from tga_forecast import (
     load_config,
 )
 
-from chronoforge.cli._wiring import open_meta, open_query_service
 from chronoforge.config.settings import Settings
+from chronoforge.wiring import open_meta, open_query_service
 
 # 基准模型（§7.4）；主模型为 tga_forecast 的 MODEL_VERSION
 BASELINES: tuple[str, ...] = (

@@ -191,15 +191,16 @@ def _fetch_once(symbol: str, limit: int):
             continue
         bars = []
         for line in data["data"]["klines"]:
-            t, o, c, h, l = line.split(",")
-            bars.append((t, float(o), float(c), float(h), float(l)))
+            t, o, c, h, low = line.split(",")
+            bars.append((t, float(o), float(c), float(h), float(low)))
         return bars
     return None
 
 
 def _fetch_yahoo(symbol: str, limit: int = 2, proxy: str | None = None):
-    """Yahoo chart API 5 分钟K线（含盘前/盘后），返回东财格式 [(北京时间, open, close, high, low), ...]。
+    """Yahoo chart API 5 分钟K线（含盘前/盘后）。
 
+    返回东财格式 [(北京时间, open, close, high, low), ...]。
     通过 curl 请求以避开 Yahoo 对 Python 客户端的 429 限流，失败返回 None，无数据返回 []。
     """
     params = urllib.parse.urlencode({
@@ -226,12 +227,12 @@ def _fetch_yahoo(symbol: str, limit: int = 2, proxy: str | None = None):
     sh = ZoneInfo("Asia/Shanghai")
     bars = []
     for i, t in enumerate(ts):
-        o, c, h, l = quote["open"][i], quote["close"][i], quote["high"][i], quote["low"][i]
+        o, c, h, low = quote["open"][i], quote["close"][i], quote["high"][i], quote["low"][i]
         if c is None:
             continue
         bars.append((
             datetime.fromtimestamp(t, sh).strftime("%Y-%m-%d %H:%M"),
-            float(o), float(c), float(h), float(l),
+            float(o), float(c), float(h), float(low),
         ))
     return bars
 

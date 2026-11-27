@@ -11,14 +11,14 @@
 
 from __future__ import annotations
 
-import inspect
 import importlib.util
+import inspect
 import re
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
-from typing import Callable
 from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[1]

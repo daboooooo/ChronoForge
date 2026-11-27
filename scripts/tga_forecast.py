@@ -50,8 +50,8 @@ from tga_common import (
     next_business_day,
 )
 
-from chronoforge.cli._wiring import open_meta, open_query_service
 from chronoforge.config.settings import Settings
+from chronoforge.wiring import open_meta, open_query_service
 
 MODEL_VERSION = "tga-forecast-0.5.0"  # H-N4 区间口径：按 horizon 历史残差分位
 _REPO_ROOT = Path(__file__).resolve().parents[1]

@@ -35,9 +35,9 @@ from pathlib import Path
 import polars as pl
 from tga_common import Classification, Taxonomy, config_hash, load_taxonomy
 
-from chronoforge.cli._wiring import open_meta, open_query_service
 from chronoforge.config.settings import Settings
 from chronoforge.models.quality import QualityFinding
+from chronoforge.wiring import open_meta, open_query_service
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 

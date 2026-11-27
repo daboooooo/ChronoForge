@@ -25,7 +25,7 @@ CARD_W, CARD_H = 1200, 1500
 
 # ── HTML Template (用 __VAR__ 占位，避免与 CSS {} 冲突) ────────────────
 
-HTML_TEMPLATE = """<!DOCTYPE html>
+HTML_TEMPLATE = ("""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -226,7 +226,8 @@ html,body{
     <div class="fl-left">
       <div class="fl-warn">⚠  局限性</div>
       <div class="fl-text">历史敏感度为描述性关联，非美联储官方目标权重。</div>
-      <div class="fl-text">数据为最新 vintage，非严格实时回测。压力指数 2010-19 基准 ±3σ 截断。</div>
+      <div class="fl-text">数据为最新 vintage，非严格实时回测。"""
+        """压力指数 2010-19 基准 ±3σ 截断。</div>
     </div>
     <div class="fl-right">
       <div class="fl-brand">ChronoForge · FDAM v1</div>
@@ -239,6 +240,7 @@ html,body{
 </body>
 </html>
 """
+)
 
 
 def _fmt_signed(v: float, digits: int = 2) -> str:

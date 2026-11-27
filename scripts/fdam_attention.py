@@ -39,14 +39,13 @@ from pathlib import Path
 import matplotlib
 
 matplotlib.use("Agg")
-import matplotlib.dates as mdates  # noqa: E402
 import matplotlib.pyplot as plt  # noqa: E402
-from matplotlib.patches import FancyBboxPatch  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
+from matplotlib.patches import FancyBboxPatch  # noqa: E402
 
-from chronoforge.cli._wiring import open_meta, open_query_service
 from chronoforge.config.settings import Settings
+from chronoforge.wiring import open_meta, open_query_service
 
 # ── 常量与配置 ──────────────────────────────────────────────────────────
 INFLATION_TARGET = 2.0          # 长期通胀目标 %
@@ -637,7 +636,8 @@ def baseline_backtests(ev: pd.DataFrame, features: list[str],
 def _split_by_regime(ev: pd.DataFrame) -> list:
     out = []
     pre = ev[ev["date"] < pd.Timestamp("2007-12-31")]
-    low = ev[(ev["date"] >= pd.Timestamp("2009-01-01")) & (ev["date"] <= pd.Timestamp("2019-12-31"))]
+    low = ev[(ev["date"] >= pd.Timestamp("2009-01-01"))
+             & (ev["date"] <= pd.Timestamp("2019-12-31"))]
     pan = ev[ev["date"] > pd.Timestamp("2019-12-31")]
     if not pre.empty:
         out.append(("Pre-GFC", pre))
@@ -714,7 +714,8 @@ def fmt_est(res: dict | None, title: str = "") -> str:
                 vif_str = f" VIF={vif_i:.1f}" if not np.isinf(vif_i) else " VIF=∞"
             lines.append(f"    {COEF_LABELS.get(name, name):<16} "
                          f"{b:+7.2f}bp  SE {se:5.2f}  t={t:+5.2f} {star}{vif_str}")
-    cond_str = f"条件数 {res['cond_num']:.1f}" if "cond_num" in res and not np.isinf(res["cond_num"]) else ""
+    cond_str = (f"条件数 {res['cond_num']:.1f}"
+                if "cond_num" in res and not np.isinf(res["cond_num"]) else "")
     return "\n".join(lines) + (
         f"\n    R²={res['r2']:.2f}  n={res['n']}  "
         f"corr(Z通胀,Z就业)={res['corr_pu']:+.2f}  "
@@ -749,7 +750,7 @@ def report(macro: pd.DataFrame, ev_pri: pd.DataFrame, ev_ext: pd.DataFrame,
     print(f"\n{line}")
     print(f"FDAM 美联储双目标关注度模型（完整实现 v1）  截至 {last_date:%Y-%m-%d}")
     print("数据: 本地 ChronoForge/FRED（latest vintage，非严格实时回测）")
-    print(f"per-series 发布滞后已启用 · White 稳健标准误 · VIF 共线性诊断")
+    print("per-series 发布滞后已启用 · White 稳健标准误 · VIF 共线性诊断")
     print(line)
 
     # ── A. 当前经济状态 ──
@@ -789,8 +790,9 @@ def report(macro: pd.DataFrame, ev_pri: pd.DataFrame, ev_ext: pd.DataFrame,
         print(f"  {'Sahm 规则':<24} {sahm:8.2f}   （阈值 {SAHM_THRESHOLD}，{flag}）")
 
     # ── B. 历史政策反应参数 ──
-    print(f"\n【B. 历史政策反应参数 — 分段回归 + 稳健标准误】")
-    print(f"  主样本: 目标区间中点变动  {ev_pri['date'].min():%Y-%m} ~ {ev_pri['date'].max():%Y-%m}")
+    print("\n【B. 历史政策反应参数 — 分段回归 + 稳健标准误】")
+    print(f"  主样本: 目标区间中点变动  {ev_pri['date'].min():%Y-%m} "
+          f"~ {ev_pri['date'].max():%Y-%m}")
     print(f"  扩展样本: EFFR 级移重建  {ev_ext['date'].min():%Y-%m} ~ {ev_ext['date'].max():%Y-%m}")
 
     for regime_name in results["regimes_pri"]:
@@ -812,11 +814,13 @@ def report(macro: pd.DataFrame, ev_pri: pd.DataFrame, ev_ext: pd.DataFrame,
                   f"R²={res_c['r2']:.2f}  n={res_c['n']}  "
                   f"通胀权重={res_c.get('w_inflation', np.nan):.0%}")
         if chow is not None and chow.get("valid"):
+            chow_p = _f_p(chow['F'], chow['k'],
+                          chow['n_pre'] + chow['n_post'] - 2*chow['k'])
             print(f"    Chow 检验(vs下一段): F={chow['F']:.2f}  "
-                  f"p≈{_f_p(chow['F'], chow['k'], chow['n_pre'] + chow['n_post'] - 2*chow['k']):.3f}")
+                  f"p≈{chow_p:.3f}")
         if bt is not None and not bt.empty:
             summary = backtest_summary(bt)
-            print(f"    样本外回测(扩展窗口):")
+            print("    样本外回测(扩展窗口):")
             for _, r in summary.iterrows():
                 print(f"      [{r['regime']:<9}] n={r['n']:>3}  MAE={r['MAE_bp']:>5.1f}bp  "
                       f"RMSE={r['RMSE_bp']:>5.1f}bp  方向={r['sign_acc_pct']:>5.1f}%  "
@@ -824,7 +828,7 @@ def report(macro: pd.DataFrame, ev_pri: pd.DataFrame, ev_ext: pd.DataFrame,
 
     # ── C. 基准模型对比 ──
     if "baselines" in results:
-        print(f"\n【C. 基准模型样本外对比】（主样本扩展窗口回测）")
+        print("\n【C. 基准模型样本外对比】（主样本扩展窗口回测）")
         for name, df in results["baselines"].items():
             print(f"  {name}:")
             for _, r in df.iterrows():
@@ -832,7 +836,7 @@ def report(macro: pd.DataFrame, ev_pri: pd.DataFrame, ev_ext: pd.DataFrame,
                       f"RMSE={r['RMSE_bp']:>5.1f}bp  方向={r['sign_acc_pct']:>5.1f}%")
 
     # ── D. 压力对比（多基准期敏感性） ──
-    print(f"\n【D. 当前双目标压力对比】（z 相对不同正常期基准）")
+    print("\n【D. 当前双目标压力对比】（z 相对不同正常期基准）")
     for base_name, b0, b1 in PRESSURE_BASES:
         inf_idx, inf_zs = pressure_index(macro, INFLATION_PARTS, (b0, b1))
         emp_idx, emp_zs = pressure_index(macro, EMPLOYMENT_PARTS, (b0, b1))
@@ -843,14 +847,14 @@ def report(macro: pd.DataFrame, ev_pri: pd.DataFrame, ev_ext: pd.DataFrame,
         print(f"    就业: {emp_idx:+.2f} [{emp_detail}]")
 
     # ── E. 模型隐含政策方向 ──
-    print(f"\n【E. 模型隐含政策方向（训练/验证标准化分离）】")
+    print("\n【E. 模型隐含政策方向（训练/验证标准化分离）】")
     print(f"  {results['direction']}")
 
     # ── F. 结论 ──
     print(f"\n{line}")
     print("【F. 结论】")
-    for l in results["conclusion"].splitlines():
-        print("  " + l)
+    for cl in results["conclusion"].splitlines():
+        print("  " + cl)
     print(line)
     print("局限: 最新 vintage（非严格实时回测）；无文本信号(kappa=0)；")
     print("      权重为描述性历史关联，非美联储官方目标权重，不构成因果解释（规范原则 C/E）。")
@@ -923,7 +927,8 @@ def _card_axes(fig, rect, pad=0.012, rrounded=True):
             facecolor=C_CARD, edgecolor=C_BORDER, linewidth=1.2,
             transform=ax.transAxes, zorder=0, clip_on=False,
         ))
-    ax.set_xlim(0, 1); ax.set_ylim(0, 1)
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
     return ax
 
 
@@ -1081,7 +1086,9 @@ def main() -> None:
         w_inf = res_a["w_inflation"]
         cond = res_a.get("cond_num", np.nan)
         vif_max = res_a["vif"].max()
-        vif_warn = f"（注意：条件数 {cond:.0f}，VIF_max={vif_max:.1f}，共线性警告）" if cond and cond > 10 or (vif_max > 5 if not np.isinf(vif_max) else False) else ""
+        vif_warn = (f"（注意：条件数 {cond:.0f}，VIF_max={vif_max:.1f}，共线性警告）"
+                    if cond and cond > 10 or (vif_max > 5 if not np.isinf(vif_max) else False)
+                    else "")
         if margin > 0.25 and w_inf >= 0.5:
             verdict = f"通胀（通胀压力显著更大，历史敏感度同样偏向通胀）{vif_warn}"
         elif margin < -0.25 and (1 - w_inf) >= 0.5:
@@ -1096,9 +1103,11 @@ def main() -> None:
         verdict = "样本不足"
 
     conc = [f"美联储当前更关注: {verdict}", ""]
-    conc.append(f"- 压力对比（2010-19 基准）: 通胀 {inf_idx:+.2f} vs 就业 {emp_idx:+.2f}（差 {fmt_signed(margin, 2)}）")
+    conc.append(f"- 压力对比（2010-19 基准）: 通胀 {inf_idx:+.2f} vs 就业 {emp_idx:+.2f}"
+                f"（差 {fmt_signed(margin, 2)}）")
     if res_a is not None:
-        conc.append(f"- 历史敏感度(Long-run 模型A White SE): 通胀 {w_inf:.0%} / 就业 {1 - w_inf:.0%}")
+        conc.append(f"- 历史敏感度(Long-run 模型A White SE): "
+                    f"通胀 {w_inf:.0%} / 就业 {1 - w_inf:.0%}")
         conc.append(f"- {direction}")
     sahm, _ = latest(macro, "sahm")
     if sahm is not None and sahm >= SAHM_THRESHOLD * 0.8:

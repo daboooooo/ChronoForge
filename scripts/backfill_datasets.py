@@ -70,7 +70,6 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from chronoforge.cli._wiring import build_connector, open_meta
 from chronoforge.config.settings import Settings
 from chronoforge.config.update_schedule import DAILY_UPDATE_TIME_UTC
 from chronoforge.logging import setup_logging
@@ -78,6 +77,7 @@ from chronoforge.pipeline.runner import PipelineRunner, RunContext
 from chronoforge.pipeline.windows import AcquisitionJob
 from chronoforge.quality.continuity import parse_frequency_seconds
 from chronoforge.registry.service import list_datasets
+from chronoforge.wiring import build_connector, open_meta
 
 DEFAULT_START = datetime(2021, 1, 1)
 DEFAULT_INTERVALS = ["1h", "4h", "1d"]

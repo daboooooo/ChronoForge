@@ -21,11 +21,11 @@ import glob
 from pathlib import Path
 
 import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-import matplotlib.dates as mdates
-import polars as pl
 
+matplotlib.use("Agg")
+import matplotlib.dates as mdates
+import matplotlib.pyplot as plt
+import polars as pl
 
 # ── 参数 ────────────────────────────────────────────────────────────
 
@@ -280,7 +280,8 @@ def plot_results(df: pl.DataFrame, result: dict, save_path: str | Path | None = 
     if sell_trades:
         sell_dates = [t["date"] for t in sell_trades]
         sell_prices = [t["price"] for t in sell_trades]
-        ax1.scatter(sell_dates, sell_prices, color="#ff7f0e", marker="v", s=60, zorder=5, label="Sell")
+        ax1.scatter(sell_dates, sell_prices, color="#ff7f0e", marker="v",
+                    s=60, zorder=5, label="Sell")
 
     ax1.set_ylabel("Price (USDT)")
     ax1.set_title("Candlestick (1D) with Trade Signals")
@@ -288,8 +289,10 @@ def plot_results(df: pl.DataFrame, result: dict, save_path: str | Path | None = 
     ax1.grid(True, alpha=0.3)
 
     # ── 子图2: 累计买卖资金曲线 ──
-    ax2.plot(mdates.date2num(dates), cum_buy, color="green", linewidth=1.0, label="Cumulative Buy Cost")
-    ax2.plot(mdates.date2num(dates), cum_sell, color="red", linewidth=1.0, label="Cumulative Sell Revenue")
+    ax2.plot(mdates.date2num(dates), cum_buy, color="green", linewidth=1.0,
+             label="Cumulative Buy Cost")
+    ax2.plot(mdates.date2num(dates), cum_sell, color="red", linewidth=1.0,
+             label="Cumulative Sell Revenue")
     ax2.set_ylabel("USDT")
     ax2.set_title("Cumulative Buy/Sell Capital Used")
     ax2.legend(loc="upper left")
@@ -299,8 +302,10 @@ def plot_results(df: pl.DataFrame, result: dict, save_path: str | Path | None = 
     profit = [e - INITIAL_CAPITAL for e in equity]
     ax3_twin = ax3.twinx()
     ax3.plot(mdates.date2num(dates), equity, color="blue", linewidth=1.0, label="Total Equity")
-    ax3.axhline(y=INITIAL_CAPITAL, color="gray", linestyle="--", alpha=0.5, label=f"Initial Capital (${INITIAL_CAPITAL:,.0f})")
-    ax3_twin.plot(mdates.date2num(dates), profit, color="purple", linewidth=0.8, alpha=0.7, label="P&L")
+    ax3.axhline(y=INITIAL_CAPITAL, color="gray", linestyle="--", alpha=0.5,
+                label=f"Initial Capital (${INITIAL_CAPITAL:,.0f})")
+    ax3_twin.plot(mdates.date2num(dates), profit, color="purple", linewidth=0.8,
+                  alpha=0.7, label="P&L")
     ax3.set_ylabel("Equity (USDT)")
     ax3_twin.set_ylabel("P&L (USDT)")
     ax3.set_title("Account Equity & P&L")
@@ -365,7 +370,8 @@ def print_summary(result: dict):
 
 def main():
     # 数据目录
-    data_dir = Path(__file__).parent.parent / "data" / "canonical" / "OHLCV" / "entity=CCXT-BINANCE:BTCUSDT:USDT:SPOT"
+    data_dir = (Path(__file__).parent.parent / "data" / "canonical" / "OHLCV"
+                / "entity=CCXT-BINANCE:BTCUSDT:USDT:SPOT")
 
     print(f"Loading OHLCV data from: {data_dir}")
     df = load_ohlcv(data_dir)

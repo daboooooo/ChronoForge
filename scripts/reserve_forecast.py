@@ -74,8 +74,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from chronoforge.cli._wiring import open_meta, open_query_service
 from chronoforge.config.settings import Settings
+from chronoforge.wiring import open_meta, open_query_service
 
 MODEL_VERSION = "reserve-structural-0.1.2"
 _REPO_ROOT = Path(__file__).resolve().parents[1]

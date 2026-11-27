@@ -30,8 +30,8 @@ from pathlib import Path
 
 import polars as pl
 
-from chronoforge.cli._wiring import open_meta
 from chronoforge.config.settings import Settings
+from chronoforge.wiring import open_meta
 
 # Derived 数据集名 → 视图名（§4.5；Phase 3 追加 forecast 系列）
 DERIVED_DATASETS: tuple[str, ...] = (
