@@ -68,8 +68,9 @@ def deduplicate_patterns(patterns: list[Pattern]) -> list[Pattern]:
     Returns:
         去重后的形态列表（顺序不保证，调用方如需排序请自行处理）。
     """
-    seen: dict[tuple, Pattern] = {}
+    seen: dict[tuple[str, int] | tuple[str, int, int], Pattern] = {}
     for p in patterns:
+        key: tuple[str, int] | tuple[str, int, int]
         if p.type in ("double_top", "double_bottom"):
             key = (p.type, p.start_index, p.end_index)
         else:

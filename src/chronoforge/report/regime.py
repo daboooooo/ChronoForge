@@ -84,7 +84,7 @@ ASSET_HINT = {
 }
 
 
-def _at_or_before(pairs: list[tuple[date, float]], target: date):
+def _at_or_before(pairs: list[tuple[date, float]], target: date) -> tuple[date, float] | None:
     i = bisect_right(pairs, (target, math.inf))
     return pairs[i - 1] if i else None
 
@@ -155,6 +155,8 @@ def _component_values(payload: dict[str, Any], t: date) -> dict[str, Any]:
     srf30 = [v for d, v in srf if t - timedelta(days=30) <= d <= t]
     v = _at_or_before(vix, t)
     vix_v = v[1] if v and (t - v[0]).days <= STALE_DAYS else None
+    rrp_asof = _at_or_before(rrp, t)
+    tga_asof = _at_or_before(tga_raw, t)
 
     return {
         "reserve": {
@@ -171,9 +173,8 @@ def _component_values(payload: dict[str, Any], t: date) -> dict[str, Any]:
         "srf_max30d_b": round(max(srf30), 2) if srf30 else None,
         "vix": vix_v,
         "asof": {
-            "rrp": _at_or_before(rrp, t)[0].isoformat() if _at_or_before(rrp, t) else None,
-            "tga": _at_or_before(tga_raw, t)[0].isoformat()
-            if _at_or_before(tga_raw, t) else None,
+            "rrp": rrp_asof[0].isoformat() if rrp_asof else None,
+            "tga": tga_asof[0].isoformat() if tga_asof else None,
             "spread": sp[0].isoformat() if sp else None,
             "vix": v[0].isoformat() if v else None,
         },

@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 import warnings
 from datetime import UTC, datetime
-from typing import cast
+from typing import Any, cast
 
 from ...exceptions import DataFetchError
 from ..adjustment import CorporateAction
@@ -25,14 +25,14 @@ class CryptoAdapter:
 
     def __init__(self, exchange_id: str = "binance") -> None:
         self._exchange_id = exchange_id
-        self._exchange = None  # 懒加载
+        self._exchange: Any = None  # 懒加载
 
-    def _get_exchange(self):
+    def _get_exchange(self) -> Any:
         """懒加载 ccxt 交易所实例。"""
         if self._exchange is not None:
             return self._exchange
         try:
-            import ccxt  # type: ignore[import-not-found]
+            import ccxt
         except ImportError as e:
             raise DataFetchError("ccxt is not installed. Install with: pip install ccxt") from e
         if not hasattr(ccxt, self._exchange_id):
@@ -47,7 +47,7 @@ class CryptoAdapter:
         timeframe: str,
         start: datetime,
         end: datetime,
-    ) -> list[list]:
+    ) -> list[list[float]]:
         """从交易所拉取 OHLCV（可被 mock 覆盖）。"""
         try:
             exchange = self._get_exchange()
@@ -61,7 +61,7 @@ class CryptoAdapter:
             raise DataFetchError("start/end must be tz-aware datetime, got naive datetime")
         since = int(start.astimezone(UTC).timestamp() * 1000)
         end_ms = int(end.astimezone(UTC).timestamp() * 1000)
-        all_data: list[list] = []
+        all_data: list[list[float]] = []
         # max_iterations 覆盖 ~28 年 1 分钟数据（10000 × 1000 根）
         # 防止交易所返回不递增时间戳导致死循环
         max_iterations = 10000
@@ -69,9 +69,9 @@ class CryptoAdapter:
         # 动态获取 ccxt 异常基类（ccxt 可选依赖）
         # 若 ccxt 可用，收窄为 ccxt.BaseError；否则保留宽捕获作为网络边界
         try:
-            import ccxt  # type: ignore[import-not-found]
+            import ccxt
 
-            _ccxt_errors: tuple = (ccxt.BaseError,)
+            _ccxt_errors: tuple[type[Exception], ...] = (ccxt.BaseError,)
         except ImportError:
             _ccxt_errors = (Exception,)
         while since < end_ms and iterations < max_iterations:
@@ -112,10 +112,10 @@ class CryptoAdapter:
             )
         return [d for d in all_data if d[0] < end_ms]
 
-    def _fetch_markets(self) -> dict[str, dict]:
+    def _fetch_markets(self) -> dict[str, dict[str, Any]]:
         """从交易所拉取市场列表（可被 mock 覆盖）。"""
         exchange = self._get_exchange()
-        return cast(dict[str, dict], exchange.load_markets())
+        return cast(dict[str, dict[str, Any]], exchange.load_markets())
 
     def fetch_bars(
         self,

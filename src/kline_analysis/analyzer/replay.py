@@ -216,7 +216,7 @@ class ReplayEngine:
         # 允许同一 end_index 对应多个不同 start_index 的嵌套配对；
         # 其他类型使用 (type, end_index) 2 维 key。
         # 遇到重复时保留高分形态；分数相同时保留 first_seen_index 更小者（更早可见）。
-        best_by_key: dict[tuple, ReplayPattern] = {}
+        best_by_key: dict[tuple[str, int] | tuple[str, int, int], ReplayPattern] = {}
 
         # P1-9: 按全局 confirm_index 顺序处理事件（events 已由
         # build_event_sequence 按 (confirm_index, order) 升序排列）。
@@ -239,6 +239,7 @@ class ReplayEngine:
                 max_index,
             )
             for p in raw_patterns:
+                key: tuple[str, int] | tuple[str, int, int]
                 if p.type in ("double_top", "double_bottom"):
                     key = (p.type, p.start_index, p.end_index)
                 else:

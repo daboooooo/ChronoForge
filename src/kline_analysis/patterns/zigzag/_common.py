@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Literal
 
 from ...structure._common import split_peaks_valleys  # noqa: F401  re-export
 from ...structure.models import Envelope, PointStatus, ReversalPoint
-from ...utils import clamp01  # noqa: F401  re-export 供 zigzag 识别器统一引用
+from ...utils import clamp01 as clamp01  # noqa: F401  re-export 供 zigzag 识别器统一引用
 
 if TYPE_CHECKING:
     from ...marketdata.bar_array import BarArray

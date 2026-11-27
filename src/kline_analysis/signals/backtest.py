@@ -22,6 +22,7 @@ import json
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from kline_analysis.signals.models import TRADABLE_THRESHOLD, VALID_THRESHOLD
 
@@ -107,7 +108,7 @@ class BacktestStats:
 # ---------------------------------------------------------------------------
 
 
-def _parse_backtest_bar(b: list | dict) -> BacktestBar:
+def _parse_backtest_bar(b: list[float] | dict[str, Any]) -> BacktestBar:
     """解析单根 K 线，兼容两种 JSON 格式。
 
     - list: ``[time, open, high, low, close, volume]``（prepare_chart_data.py 实际产物）

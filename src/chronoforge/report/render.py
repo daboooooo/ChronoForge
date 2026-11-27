@@ -197,7 +197,7 @@ def _regime_md(facts: dict[str, Any]) -> list[str]:
 def _regime_regime_tone(regime: dict[str, Any]) -> str:
     if regime.get("stress"):
         return "danger"
-    return {"expand": "ok", "contract": "danger"}.get(regime.get("regime"), "muted")
+    return {"expand": "ok", "contract": "danger"}.get(regime.get("regime", ""), "muted")
 
 
 def _regime_html(facts: dict[str, Any]) -> str:

@@ -7,11 +7,16 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from ...exceptions import ConfigError
 from ..models import Market
 
+if TYPE_CHECKING:
+    from ..source import DataSource
 
-def create_adapter(market: Market):
+
+def create_adapter(market: Market) -> DataSource:
     """按市场创建适配器实例。
 
     使用懒导入：仅在调用对应分支时才 import 适配器模块，

@@ -18,7 +18,9 @@ if TYPE_CHECKING:
     from ..marketdata.models import Timeframe
     from ..marketdata.source import DataSource
     from ..patterns.adaptive import AdaptiveConfig
+    from ..patterns.context import PatternConfig
     from .pipeline import AnalysisPipeline
+    from .replay import ReplayPattern
     from .result import AnalysisResult
 
 
@@ -551,7 +553,7 @@ def _run_replay_mode(
 
 
 def _format_replay_summary(
-    results: list,  # list[ReplayPattern]
+    results: list[ReplayPattern],
     symbol: str,
     timeframe: str,
 ) -> str:
@@ -592,7 +594,7 @@ def _format_replay_summary(
     return "\n".join(lines)
 
 
-def _compute_config_hash(config) -> str:
+def _compute_config_hash(config: PatternConfig) -> str:
     """生成 PatternConfig 的简短哈希（用于 runs 表去重）。"""
     import hashlib
 

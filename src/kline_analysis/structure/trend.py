@@ -86,7 +86,8 @@ class TrendLineBuilder(TrendLineBuilderProtocol):
 
         def emit() -> None:
             """输出当前趋势线段（无终点或区间点数不足 min_points 则丢弃）。"""
-            if end is None:
+            # end 非空时 start/trend 必已赋值（三者总是同时置位），一并判空仅为类型收窄
+            if end is None or start is None or trend is None:
                 return
             if end_pos - start_pos + 1 < min_points:
                 return

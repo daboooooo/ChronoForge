@@ -22,7 +22,7 @@ from .bar_array import BarArray
 from .models import Bar, Timeframe
 
 if TYPE_CHECKING:
-    import pandas as pd
+    import pandas as pd  # type: ignore[import-untyped]
 
 # 日期列候选名（小写匹配）
 _DATE_COLUMNS = ("date", "datetime", "timestamp", "time")

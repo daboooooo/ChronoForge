@@ -23,6 +23,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import Any
+
 import numpy as np
 
 try:
@@ -32,12 +35,12 @@ try:
 except ImportError:  # pragma: no cover - 依赖不可用时回退
     HAS_NUMBA = False
 
-    def _njit(*args, **kwargs):  # type: ignore[misc]
+    def _njit(*args: Any, **kwargs: Any) -> Any:  # type: ignore[no-redef]
         """numba 不可用时的 no-op 装饰器回退。"""
         if len(args) == 1 and callable(args[0]) and not kwargs:
             return args[0]
 
-        def decorator(func):
+        def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
             return func
 
         return decorator
