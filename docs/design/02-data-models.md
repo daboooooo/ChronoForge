@@ -1,8 +1,15 @@
 # D02 — 数据模型详细设计
 
+| 项 | 值 |
+|---|---|
+| 文档类型 | 设计（D02，字段级数据契约，冻结项） |
+| 状态 | 生效（§1 枚举、§2 字段表与 models/ 逐项对照一致；台账 C2） |
+| 依据 | models/enums.py#L19-L54、models/base.py#L15-L34、models/market.py、models/macro.py、models/treasury.py、models/identity.py |
+| 最后核对 | 2026-11-27（对照 HEAD=410d3a8；32 类型 × 9 组见 docs/事实基准.md §4） |
+
 依据：架构 03。本文件字段级定义全部 Canonical Type，实施者据此编写 `models/`，测试者据此构造合法/非法样例。
 
-> 变更记录：2026-10-31 新增 5 个 TGA Canonical Type（D-TGA-03 / D-TGA-14），见 §2 `treasury.py`；`TREASURY_ACCOUNT_BALANCE` 身份键含 `balance_type`。
+> 变更记录：2026-10-31 新增 5 个 TGA Canonical Type（D-TGA-03 / D-TGA-14），见 §2 `treasury.py`；`TREASURY_ACCOUNT_BALANCE` 身份键含 `balance_type`。2026-11-27 实现对照：§1 枚举块与 `models/enums.py#L19-L54` 逐行一致（32 类型，无 FUTURE/PERPETUAL/SENTIMENT/STRUCTURED）；§2 字段表抽验 OHLCV/NUMBER/TREASURY_ACCOUNT_BALANCE 一致。
 
 ## 1. 基础结构（models/base.py）
 
@@ -52,7 +59,8 @@ class CanonicalType(str, Enum):
 | 字段 | 类型 | 校验 |
 |---|---|---|
 | market_id | str | 非空，`VENUE:SYMBOL:MKT` 格式 |
-| open/high/low/close/volume | float | high≥max(o,c), low≤min(o,c), 全部>0 校验规则见 D06 Q-RANGE-001 |
+| open/high/low/close | float | >0 且 isfinite；high≥max(o,c), low≤min(o,c)，校验规则见 D06 Q-RANGE-001（models/market.py#L94-L122） |
+| volume | float | ≥0 且 isfinite（volume=0 合法：交易所停机维护/无成交时段，market.py#L108-L114） |
 
 **TRADE**：market_id、event_time、price、quantity、side(BUY/SELL)、trade_id(str，源侧)
 **TICKER**：market_id、event_time、last_price、bid、ask、volume_24h、quote_volume_24h

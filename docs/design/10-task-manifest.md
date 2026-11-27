@@ -1,5 +1,12 @@
 # D10 — Coding Agent Task Manifest
 
+| 项 | 值 |
+|---|---|
+| 文档类型 | 设计（D10，任务派发清单 + TGA 域状态表） |
+| 状态 | 生效（§0.2 决策边界为冻结契约；§10 状态列已按 2026-11-27 实况核对） |
+| 依据 | scripts/ 与 config/tga/、tests/unit/test_tga_leakage.py、connectors/treasury_refunding.py 实况 |
+| 最后核对 | 2026-11-27（对照 HEAD=410d3a8） |
+
 依据：`review/00-design-review-and-task-decomposition-spec.md` Part B；任务清单源自 `review/01-design-audit-report.md` §H，全部任务已随 F-01~F-16 修复解除 blocked（见 `review/02-reaudit.md`）。
 用法：每单派发给一个 Coding Agent；Agent 仅可依赖 `dependencies` 声明的 Public API 与 D01 公共约定。
 
@@ -210,21 +217,21 @@ acceptance:
 
 ```yaml
 task_id: STORAGE-005
-title: 跨存储一致性（孤儿清理 + 对账）
+title: 跨存储一致性（孤儿清理 + 过期锁释放；对账补记已删除）
 design_refs: [D03 §5]
-responsibility: cleanup_orphans（temp/p.old 清理）+ reconciliation（无终态 run 的 ingest_batch_id 补记）
+responsibility: cleanup_orphans（temp/p.old 清理）+ release_stale_locks（超时 RUNNING/PENDING 置 CANCELLED）
 scope: [src/chronoforge/storage/consistency.py, tests/integration/test_consistency.py]
 non_goals: [正常路径写入（各 Store 自身）]
 inputs: [{name: 文件系统扫描, }, {name: run_log, from: STORAGE-001}]
-outputs: [{name: cleanup_orphans()/reconcile(), contract: D03 §5}]
-public_api: 启动时调用：cleanup → reconcile 顺序固定
-error_model: 对账冲突记 ERROR 日志并标记 dataset INCOMPLETE，不自动改写数据
+outputs: [{name: cleanup_orphans()/release_stale_locks(), contract: D03 §5}]
+public_api: 启动时调用：cleanup → release_stale_locks 顺序固定
+error_model: 终态缺失不做对账补记（审计 M2 删除死对账逻辑），数据经 pipeline replay 重建
 file_ownership: [src/chronoforge/storage/consistency.py, tests/integration/test_consistency.py]
 dependencies: [STORAGE-001, STORAGE-002, STORAGE-003]
-tests: {integration: [TC-S-004/007], boundary: [全部 temp 无 rename 的极端态], failure: [rename 后 run_log 缺失], recovery: [启动即修复]}
+tests: {integration: [TC-S-007], boundary: [全部 temp 无 rename 的极端态], failure: [rename 后 run_log 缺失], recovery: [启动即清理/释放]}
 acceptance:
   - Given 模拟 crash 留下 p.tmp-xxx When cleanup_orphans Then 目录恢复干净且 canonical 完整
-  - Given rename 成功但 run_log 无终态 When reconcile Then 补记 SUCCESS/FAILED
+  - Given 超时 RUNNING/PENDING When release_stale_locks Then 置 CANCELLED（终态）
 ```
 
 ## 3. ACQUISITION 域
@@ -444,13 +451,13 @@ task_id: QUERY-003
 title: 研究快照与复现（迁移 0002）
 design_refs: [D07 §3]
 responsibility: research_snapshot 表迁移 + contextmanager + reproduce 比对
-scope: [src/chronoforge/research/snapshot.py, src/chronoforge/storage/migrations/0002_snapshot.py, tests/integration/test_snapshot.py]
+scope: [src/chronoforge/research/snapshot.py, src/chronoforge/storage/migrations/0003_snapshot.py, tests/integration/test_snapshot.py]
 non_goals: [研究逻辑本身, 数据变更回滚]
 inputs: [{name: datasets+params, }, {name: MetaStore, from: STORAGE-001}]
 outputs: [{name: ResearchSnapshot/reproduce, contract: D07 §3}]
 public_api: D07 §3 SQL + contextmanager 签名
 data_contract: snapshot_id/datasets_json/output_hash 语义（架构 02 §5）
-file_ownership: [src/chronoforge/research/snapshot.py, src/chronoforge/storage/migrations/0002_snapshot.py, tests/integration/test_snapshot.py]
+file_ownership: [src/chronoforge/research/snapshot.py, src/chronoforge/storage/migrations/0003_snapshot.py, tests/integration/test_snapshot.py]
 dependencies: [STORAGE-001, QUERY-001]
 tests: {integration: [TC-R-004], boundary: [空 datasets], failure: [hash 不一致报告版本变化]}
 acceptance:
@@ -511,23 +518,23 @@ acceptance:
 
 ## 10. TGA 域（TGA 子系统，2026-10-31 登记）
 
-任务定义依据 `docs/strategy/TGA前瞻模型-实现方案.md` v1.2；详细任务单在派发时按 §0 模板展开，状态与 `docs/implement/01-dispatch-log.md` 同步。
+任务定义依据 `docs/strategy/TGA前瞻模型-实现方案.md` v1.2；详细任务单在派发时按 §0 模板展开，状态与 `docs/implement/01-dispatch-log.md` 同步。状态列 2026-11-27 按实现实况核对（scripts/、config/tga/、tests/ 在位即记 DONE；模型版本迭代史见实现方案文档）。
 
 | task_id | title | design_refs | dependencies | file_ownership | status |
 |---|---|---|---|---|---|
 | TGA-RESEARCH-001 | Phase 0 Fiscal Data 探测 + 数据字典/fixtures | TGA 方案 §3.8/§15.3 | 无 | `scripts/tga_probe.py`、`docs/tga/`、`tests/fixtures/treasury_fiscal/` | DONE |
 | TGA-CONTRACT-001 | 5 个 Treasury Type + D02/D03 + 迁移 0005 | TGA 方案 §4.1–§4.4；D02 §2；D03 §1/§3 | TGA-RESEARCH-001 | `models/treasury.py`、`models/enums.py`、`models/identity.py`、`storage/canonical.py`、`storage/migrations/` | DONE |
-| TGA-ACQ-001 | treasury_fiscal connector（DTS/拍卖/历史分期） | TGA 方案 §3；D04 §4.12 | TGA-CONTRACT-001 | `connectors/treasury_fiscal.py`、`pipeline/windows.py`、`cli/_wiring.py`、`registry/service.py`、`config/update_schedule.py`、`scripts/register_treasury_datasets.py` | DONE |
-| TGA-ACQ-002 | treasury_refunding connector（HTML/PDF 版本化） | TGA 方案 §3.5；D04 §4.13 | TGA-ACQ-001 | `connectors/treasury_refunding.py`、`scripts/register_treasury_datasets.py` | PENDING（Phase 4） |
+| TGA-ACQ-001 | treasury_fiscal connector（DTS/拍卖/历史分期） | TGA 方案 §3；D04 §4.12 | TGA-CONTRACT-001 | `connectors/treasury_fiscal.py`、`pipeline/windows.py`、`wiring.py`（原 `cli/_wiring.py`，顶层化）、`registry/service.py`、`config/update_schedule.py`、`scripts/register_treasury_datasets.py` | DONE |
+| TGA-ACQ-002 | treasury_refunding connector（HTML/PDF 版本化） | TGA 方案 §3.5；D04 §4.13 | TGA-ACQ-001 | `connectors/treasury_refunding.py`、`scripts/register_treasury_datasets.py` | DONE（2026-11-27：connector 已实现且在 DEFAULT_SOURCES，D04 §4.13 已标已实现） |
 | TGA-QUAL-001 | 记录级 Q-TGA-001/002/007/008/009 | TGA 方案 §9.1；D06 | TGA-CONTRACT-001 | `quality/rules.py`、`tests/unit/test_quality_rules.py` | DONE |
-| TGA-RECON-001..004 | Model 0 余额/现金台账/债务口径/残差对账 | TGA 方案 §5 | TGA-ACQ-001、TGA-QUAL-001 | `scripts/tga_common.py`、`scripts/tga_reconstruct.py` | PENDING（Phase 2） |
-| TGA-STORE-001 | ForecastStore + Derived Parquet + `meta/tga.duckdb` | TGA 方案 §4.5/§4.4 | TGA-RECON-001 | `scripts/tga_store.py` | PENDING（Phase 2） |
-| TGA-FCST-001..006 | 事件/税收/发行/到期/付息/支出/聚合预测 | TGA 方案 §6 | TGA-RECON-001、TGA-STORE-001 | `scripts/tga_forecast.py`、`scripts/tga_common.py` | PENDING（Phase 3） |
-| TGA-SCEN-001 | 三情景与组件级调整 | TGA 方案 §6.8 | TGA-FCST-001..006 | `scripts/tga_forecast.py`、`config/tga/scenarios.yaml` | PENDING（Phase 4） |
-| TGA-BT-001..003 | Walk-forward / 指标 / 误差归因 / Leak Sentinel | TGA 方案 §7 | TGA-FCST-001..006 | `scripts/tga_backtest.py`、`tests/unit/test_tga_leakage.py` | PENDING（Phase 5） |
-| TGA-OPS-001 | `tga_daily.py` 到期闸门/锁/调度接入 | TGA 方案 §10.3 | TGA-FCST、TGA-BT | `scripts/tga_daily.py`、`scripts/hourly_update.sh` | PENDING（Phase 6） |
-| TGA-REPORT-001 | 日报 Markdown/JSON + 回测报告 | TGA 方案 §8 | TGA-FCST、TGA-BT | `scripts/tga_report.py`、`reports/` | PENDING（Phase 6） |
-| TGA-EXPORT-001 | 对外流动性 JSON + schema 版本 | TGA 方案 §8.2 | TGA-REPORT-001 | `scripts/tga_export_liquidity.py` | PENDING（Phase 6） |
+| TGA-RECON-001..004 | Model 0 余额/现金台账/债务口径/残差对账 | TGA 方案 §5 | TGA-ACQ-001、TGA-QUAL-001 | `scripts/tga_common.py`、`scripts/tga_reconstruct.py` | DONE（脚本在位） |
+| TGA-STORE-001 | ForecastStore + Derived Parquet + `meta/tga.duckdb` | TGA 方案 §4.5/§4.4 | TGA-RECON-001 | `scripts/tga_store.py` | DONE（`DerivedStore` 于 tga_store.py#L64，`meta/tga.duckdb` 例外见 D03 §4） |
+| TGA-FCST-001..006 | 事件/税收/发行/到期/付息/支出/聚合预测 | TGA 方案 §6 | TGA-RECON-001、TGA-STORE-001 | `scripts/tga_forecast.py`、`scripts/tga_common.py` | DONE（脚本在位） |
+| TGA-SCEN-001 | 三情景与组件级调整 | TGA 方案 §6.8 | TGA-FCST-001..006 | `scripts/tga_forecast.py`、`config/tga/scenarios.yaml` | DONE（scenarios.yaml 在位） |
+| TGA-BT-001..003 | Walk-forward / 指标 / 误差归因 / Leak Sentinel | TGA 方案 §7 | TGA-FCST-001..006 | `scripts/tga_backtest.py`、`tests/unit/test_tga_leakage.py` | DONE（脚本与泄漏测试在位） |
+| TGA-OPS-001 | `tga_daily.py` 到期闸门/锁/调度接入 | TGA 方案 §10.3 | TGA-FCST、TGA-BT | `scripts/tga_daily.py`、`scripts/hourly_update.sh` | PENDING（`tga_daily.py` 不存在；`hourly_update.sh` 在位） |
+| TGA-REPORT-001 | 日报 Markdown/JSON + 回测报告 | TGA 方案 §8 | TGA-FCST、TGA-BT | `scripts/tga_report.py`、`reports/` | 部分（`tga_report.py` 不存在；日报能力由 `scripts/daily_liquidity_report.py` + 顶层 `report/` 包 + `scripts/generate_report.py` 承载） |
+| TGA-EXPORT-001 | 对外流动性 JSON + schema 版本 | TGA 方案 §8.2 | TGA-REPORT-001 | `scripts/tga_export_liquidity.py` | PENDING（脚本不存在） |
 
 ## 11. 派发顺序（依赖 DAG 拓扑层，同层可并行）
 

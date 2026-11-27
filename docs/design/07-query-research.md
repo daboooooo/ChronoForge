@@ -1,12 +1,20 @@
 # D07 — 查询与研究服务详细设计
 
+| 项 | 值 |
+|---|---|
+| 文档类型 | 设计（D07，查询/特征/快照契约） |
+| 状态 | 生效（§1 签名已按实现校准含 limit；§2 五特征已实现；§3 迁移编号更正 0003） |
+| 依据 | research/query.py#L132-L263、features/engine.py、features/builtin.py、storage/migrations/0003_snapshot.py、research/snapshot.py |
+| 最后核对 | 2026-11-27（对照 HEAD=410d3a8） |
+
 依据：架构 02 §5、04 §4、03 §7。定义 QueryService 实现、FeatureEngine、ResearchSnapshot——研究者与 AI Agent 的唯一数据出口。
 
 ## 1. QueryService（research/query.py）
 
 ```python
 class DuckDBQueryService:
-    def __init__(self, con: duckdb.DuckDBPyConnection, registry: DatasetRegistry): ...
+    def __init__(self, con: duckdb.DuckDBPyConnection, registry: DatasetRegistry,
+                 max_rows: int = DEFAULT_QUERY_MAX_ROWS): ...   # READY-003/SR-10 行数上限
 
     def query(
         self,
@@ -16,8 +24,11 @@ class DuckDBQueryService:
         end: datetime | None = None,
         asof: datetime | None = None,       # 缺省=now()；点时视图语义见下
         filters: Mapping[str, Any] | None = None,   # {"market_id": "..."} 相等过滤
+        limit: int | None = None,           # 规则 7：显式行数上限，min(limit, max_rows)
     ) -> QueryResult: ...
 ```
+
+> 2026-11-27 按实现校准（research/query.py#L157-L166）：新增 `limit` 参数与规则 7（可调低不可调高，超出 max_rows 截断不报错）；视图未注册（该类型尚无数据）降级返回空结果并记 `research.query_view_missing` 告警（审计 C-A1）。
 
 实现规则（按序执行，生成单条 SQL）：
 
@@ -36,6 +47,7 @@ class QueryResult:
     frame: pl.DataFrame                   # polars（批量语义，架构 04 §4）；.to_pandas() 惰性供研究
     dataset_id: str; dataset_version: str; schema_version: str
     row_count: int; elapsed_ms: int
+    truncated: bool = False               # True = 结果被 LIMIT 截断（query.py#L51-L61）
 ```
 
 - dataset_version 语义：该 dataset 最近一次 SUCCESS run 的 code_version+schema_version 复合（存 dataset_registry 扩展列 `current_version`，迁移 0003）
@@ -63,7 +75,9 @@ class FeatureEngine(Protocol):
 
 规则：特征计算只经 QueryService 取数；输出写 DerivedStore（dependencies + params + code_version 随行存储）；replay 确定性 = dependencies 版本 + code_version → output hash 一致（D05 §4 验收）。
 
-## 3. ResearchSnapshot（research/snapshot.py，SQLite 迁移 0002）
+> 实现状态（2026-11-27）：**已实现**——`features/engine.py`（协议 + FeatureRegistry + FeatureResult.output_hash）与 `features/builtin.py`（上表 5 特征全部在位，dependencies 声明与表一致）；`register()` 冻结为 `register(self) -> None`，SQLite 连接经构造注入（engine.py 模块 docstring）。
+
+## 3. ResearchSnapshot（research/snapshot.py，SQLite 迁移 0003——原编号 0002 被 quality_flags.resolved 占用，顺延注册，DDL 与下块一致）
 
 ```sql
 CREATE TABLE research_snapshot(

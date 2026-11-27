@@ -1,11 +1,19 @@
 # D06 — 质量模块详细设计
 
+| 项 | 值 |
+|---|---|
+| 文档类型 | 设计（D06，质量规则契约，规则 ID 冻结项） |
+| 状态 | 生效（§2 表 17 条已实现，另有 TGA 5 条；§3 白名单已按实现校准） |
+| 依据 | quality/rules.py、connectors/normalize_stats.py#L28-L39、pipeline/runner.py#L435/#L587 |
+| 最后核对 | 2026-11-27（对照 HEAD=410d3a8；22 条规则 ID 清单见 docs/事实基准.md §10） |
+
 依据：架构 05 §4、08 §1。规则 ID 全局唯一，写入 quality_flags.rule_id；测试用例与规则一一对应（D09 TC-Q 组）。
 
 ## 1. 结构（quality/rules.py）
 
 ```python
-class QualityRule(Protocol):
+# 实现为 ABC 基类（quality/rules.py#L52；协议语义与下块一致），run() 编排在 rules.py#L125
+class QualityRule(ABC):
     rule_id: str            # Q-xx-nnn
     applies_to: frozenset[CanonicalType] | Literal["ALL"]
     severity: Literal["ERROR", "WARNING", "INFO"]
@@ -41,6 +49,8 @@ def run(records, canonical_type, *, context: GapContext | None) -> QualityReport
 | Q-REV-001 | NUMBER/POSITION | 同 nk 多 revision_time 并存 → 确认追加而非覆盖（计数） | INFO |
 | Q-PROV-001 | ALL | provenance 五字段空缺（不应发生，防线） | ERROR |
 
+> **TGA 追加规则（2026-10-31，未列入上表）**：记录级 Q-TGA-001/002/007/008/009 共 5 条（quality/rules.py#L1208-L1392，TGA-QUAL-001），规则总数 22 条，权威清单见 docs/事实基准.md §10。
+
 **Gap 算法**（Q-GAP-001）：对单 market_id+interval，`expected = date_range(min_t, max_t, interval)`；`missing = expected - set(actual)`；输出区间合并列表 `[(s,e),...]`；结果缓存于 finding.detail JSON。
 
 ## 3. 处置策略（policy，Settings 可配，架构 05 §4"可配置"）
@@ -55,11 +65,15 @@ quality:
 
 - 行级丢弃率（审计 A-8）：连接器逐行跳过（`note_skip`）不计入异常计数，而按
   `非白名单跳过行 / (返回行 + 跳过行 + 未上报行)` 计算；达到阈值 → `QualityError`，
-  run FAILED 且 checkpoint 不推进。合法跳过白名单（`LEGIT_SKIP_REASONS`，共 9 项：
-  `incomplete_bar` / `same_day_unfrozen` / `pending_settlement` / `source_missing_value` /
-  `non_target_account` / `same_observation_key` / `sve_test_operation` /
-  `non_overnight_operation` / `not_yet_published`）不计入分子，白名单由
-  `tests/quality/test_normalize_drop_gate.py` 锁定。
+  run FAILED 且 checkpoint 不推进。合法跳过白名单 `LEGIT_SKIP_REASONS`
+  （真身 `connectors/normalize_stats.py#L28-L39`，**共 10 项**：
+  `unclosed_bar` / `unfinished_kline` / `unfrozen_today` / `pending_settlement` /
+  `source_missing_value` / `non_target_account` / `duplicate_observation` /
+  `sve_test_operation` / `non_overnight_operation` / `not_yet_published`）不计入分子，
+  白名单由 `tests/quality/test_normalize_drop_gate.py` 锁定
+  （2026-11-27 按实现校准：原列 9 项旧名 `incomplete_bar`/`same_day_unfrozen`/
+  `same_observation_key` 已分别更名/拆分为 `unclosed_bar`+`unfinished_kline`/
+  `unfrozen_today`/`duplicate_observation`）。
 - 与 C1 的口径边界：批次抛异常 → `failed_units`（错误率门禁）；正常返回但逐行
   跳过 → kept/skipped 比率（本门禁）；两套口径不重复计数。
 

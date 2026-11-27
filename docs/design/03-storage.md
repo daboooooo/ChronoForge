@@ -1,5 +1,12 @@
 # D03 — 存储详细设计
 
+| 项 | 值 |
+|---|---|
+| 文档类型 | 设计（D03，存储层契约，冻结项） |
+| 状态 | 生效（DDL/merge-rewrite/视图已实现；§3 身份键真身、§6 MetaStore 位置已按实现校准） |
+| 依据 | storage/migrations/0001_init.py、storage/meta.py、storage/canonical.py、storage/views.py、storage/consistency.py、models/identity.py |
+| 最后核对 | 2026-11-27（对照 HEAD=410d3a8） |
+
 依据：架构 04。本文档给出 SQLite DDL、Parquet 布局、merge-rewrite 算法、DuckDB 视图 SQL——可直接照抄实施。
 
 ## 1. SQLite 元数据库（meta/chronoforge.db，WAL 模式，foreign_keys=ON）
@@ -81,7 +88,9 @@ CREATE TABLE schema_versions(
 
 **dataset 级锁**（架构 04 §3 并发约束）：`run_log` 插入 PENDING 行时 `BEGIN IMMEDIATE`；若存在该 dataset 的 RUNNING/PENDING 行 → 抛 `StorageError("dataset locked")` 快速失败。run 结束（任意终态）释放。
 
-**ResearchSnapshot 表**：见 D07 §3（迁移 0002）。
+**ResearchSnapshot 表**：见 D07 §3（迁移 **0003_snapshot**——原编号 0002 被 0002_quality_flags_resolved（quality_flags 补 `resolved` 列）占用，顺延注册，`storage/migrations/0003_snapshot.py#L1-L8` 注释已说明）。
+
+**迁移清单（0001–0006，实际注册）**：`0001_init`（本节 6 表）、`0002_quality_flags_resolved`、`0003_snapshot`（research_snapshot）、`0004_circuit_breaker`（checkpoints 补 `circuit_open`/`circuit_opened_at`，D05 §3 熔断）、`0005_forecast_metadata`、`0006_config_hash_v2`（forecast_runs 元数据，D11）。
 
 ## 2. Raw 层（storage/raw.py）
 
@@ -125,7 +134,7 @@ class RawStore(Protocol):
 
 **身份键逐类型对照表（冻结附件，审计 C-1 / §8）**：
 
-`storage/base.py::_NATURAL_KEY_MAP` 为唯一实现，下表为其冻结镜像；与模型层 `natural_key()` 的一致性由架构测试 `tests/architecture/test_nk_mapping_consistency.py` 守卫。基准：D02 §2 显式声明身份的类型（OHLCV/LIQUIDATION_EVENT/NUMBER/FLOW）以声明为准，其余以模型层 `natural_key()` 实现为冻结基准。**任何变更必须走冻结契约变更流程（A-2），禁止在实现层单方面偏离。**
+`models/identity.py::_NATURAL_KEY_MAP` 为唯一实现（审计 SR-05：映射冻结契约属模型层，quality 与 storage 同层互禁 import，故真身自 storage/base.py 下沉；`storage/base.py` 现仅 re-export 保持既有导入路径），下表为其冻结镜像；与模型层 `natural_key()` 的一致性由架构测试 `tests/architecture/test_nk_mapping_consistency.py` 守卫。基准：D02 §2 显式声明身份的类型（OHLCV/LIQUIDATION_EVENT/NUMBER/FLOW）以声明为准，其余以模型层 `natural_key()` 实现为冻结基准。**任何变更必须走冻结契约变更流程（A-2），禁止在实现层单方面偏离。**（2026-11-27 核对：下表 32 行与 identity.py#L28-L93 逐行一致。）
 
 | CanonicalType | natural key 列 |
 | --- | --- |
@@ -192,29 +201,33 @@ SELECT * EXCLUDE (rn) FROM (
 ## 5. 写入原子性协议（跨存储一致性，架构 08 §5）
 
 1. 数据写入唯一完成边界 = **Parquet 分区 rename 成功**
-2. rename 前 crash → temp/p.old 目录启动时清理（`storage.meta.cleanup_orphans()`）
+2. rename 前 crash → temp/p.old 目录启动时清理（`storage/consistency.py::cleanup_orphans(data_dir)`，模块级函数；`meta.release_stale_locks(timeout_seconds)` 将超时 RUNNING/PENDING 置 CANCELLED）
 3. rename 后 run_log 写失败 → **启动只做清理与恢复，不做对账补记**：`release_stale_locks` 已将超时 RUNNING/PENDING 置 CANCELLED（终态），数据可经 `pipeline replay` 重建（审计 M2，2026-11-05 删除启动路径的死对账逻辑）；若未来需要补记历史账目，应另立显式命令
 4. 顺序恒为：raw append → canonical upsert → quality flags → run_log 终态
 5. **checkpoint 损坏恢复（审计 F-14）**：SQLite 文件损坏 → 以 raw 层为事实源重建：`meta.rebuild_checkpoints(dataset_id)` = 重放该 dataset 全部 raw 分片（复用 D05 §4 replay 基础设施）→ 以 durable 数据边界反推 cursor；重建期间 dataset 持锁
 
-## 6. 接口汇总（storage/base.py）
+## 6. 接口汇总（2026-11-27 按实现校准）
+
+- **MetaStore**：实现为具体类 `class MetaStore`（`storage/meta.py#L66`），非 Protocol、不在 storage/base.py。除下列方法外另有 `release_stale_locks`（#L279）、`is_circuit_open`/`record_circuit_failure`（#L518/#L561，熔断）、`rebuild_checkpoints`（#L849）：
 
 ```python
-class MetaStore(Protocol):
-    def migrate(self) -> None: ...                    # 执行未应用迁移
-    def try_lock_dataset(self, ds: str) -> RunRow: ...   # PENDING 插入或抛锁错误
-    def finish_run(self, run_id: str, status: str, counts: RunCounts) -> None: ...
-    def save_checkpoint(self, source: str, ds: str, cursor: str) -> None: ...
-    def get_checkpoint(self, source: str, ds: str) -> str | None: ...
-    def add_quality_flags(self, flags: list[QualityFlagRow]) -> None: ...
+class MetaStore:                                   # storage/meta.py（具体类）
+    def migrate(self) -> None: ...                 # 执行未应用迁移
+    def try_lock_dataset(self, dataset_id: str, *, source_id: str = "") -> RunRow: ...
+    def finish_run(self, run_id: str, status: str, ...) -> None: ...
+    def save_checkpoint(self, source_id: str, dataset_id: str, cursor: str) -> None: ...
+    def get_checkpoint(self, source_id: str, dataset_id: str) -> str | None: ...
+    def add_quality_flags(self, flags: list[dict[str, object]]) -> None: ...
 ```
+
+- **storage/base.py 真身**：`CanonicalStore` Protocol（upsert(records, canonical_type, entity_id) -> UpsertStats）、`UpsertStats{inserted, updated, rewritten_partitions, total_records, drifted, drift_findings}`、`DriftFinding`（审计 H-3：drift findings 随 stats 返回，不再只计数丢弃）。
 
 ## 7. 测试依据（D09 TC-S 组）
 
 - upsert 幂等：同批次连写两次 → 第二次 stats.inserted=0
 - merge-rewrite 保留旧行：旧分区 3 行 + 新 1 行（同 nk）→ 3 行（1 更新 2 原样）
 - 锁：两个线程 try_lock_dataset 同 dataset → 后者抛 StorageError
-- 崩溃恢复：模拟 rename 后 run_log 缺失 → reconciliation 补记
+- 崩溃恢复：模拟 temp/p.old 残留 → `cleanup_orphans` 清理后 canonical 完整；超时 RUNNING/PENDING → `release_stale_locks` 置 CANCELLED（终态缺失数据经 `pipeline replay` 重建，不做对账补记，与 §5 审计 M2 决策一致）
 - 视图 as-of：构造两 vintage，SET VARIABLE asof 断言取到正确版本
 - 值漂移：旧分区 close=100，重拉同 nk close=101 → 记录被更新 + Q-DRIFT-001 finding 含旧/新值 digest（审计 F-04）
 

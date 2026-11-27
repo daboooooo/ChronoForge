@@ -1,5 +1,12 @@
 # D05 — Pipeline 详细设计
 
+| 项 | 值 |
+|---|---|
+| 文档类型 | 设计（D05，流水线编排契约，冻结项） |
+| 状态 | 生效（七阶段/状态机/熔断/cursor 语义已实现；§4 derived 层重放未实现） |
+| 依据 | pipeline/runner.py#L232-L811、pipeline/state.py、pipeline/replay.py#L54-L89、pipeline/windows.py |
+| 最后核对 | 2026-11-27（对照 HEAD=410d3a8；stage 名见 docs/事实基准.md §7） |
+
 依据：架构 05/08。本文档定义 PipelineRunner、七阶段签名、状态机、checkpoint/replay——实施者据此编写 `pipeline/`，测试者据此构造各阶段失败场景。
 
 ## 1. 阶段接口（pipeline/runner.py）
@@ -41,6 +48,8 @@ class StageResult:
 | 5 | CanonicalStage | canonical.upsert()（D03 §3 算法）+ UpsertStats 记账 | StorageError→FAILED |
 | 6 | QualityStage | quality.rules.run(records)（D06）→ meta.add_quality_flags()；含 gap detection（期望区间 vs actual） | 规则结果不阻断（除非 severity=ERROR 且 policy=BLOCK，D06 §3） |
 | 7 | RunLogStage | meta.finish_run()（含全部观测计数与 chunk 计数）；save_checkpoint：SUCCESS/PARTIAL_SUCCESS 均写入 cursor=内存 durable 边界；按 D03 §1 推导规则更新 dataset_registry.status | 对账修复（D03 §5） |
+
+> stage 类 `name` 属性值（run_log 记录用）：`fetch`/`raw_append`/`validate`/`normalize`/`canonical`/`quality`/`runlog`（runner.py#L249/L372/L409/L489/L662/L740/L811）。
 
 ## 2. PipelineRunner
 
@@ -92,6 +101,8 @@ def replay(layer: Literal["canonical", "derived"], dataset_id: str) -> RunRow:
 
 验收（架构 07 §3）：删除 derived → replay → 输出与原快照逐字节一致（feature 内容 hash 比对）。
 
+> 实现状态（2026-11-27）：canonical 层重放已实现；**derived 层重放未实现**——`replay(layer="derived")` 抛 `NotImplementedError`（pipeline/replay.py#L88-L89，重放链路待接入）。FeatureEngine 本体已实现（`features/engine.py` 协议 + `features/builtin.py` 5 特征）。
+
 ## 5. 增量语义与 cursor 契约（审计 F-02/F-03）
 
 ### 5.1 Cursor 语义属性（howto §6.1 八项逐源声明）
@@ -123,7 +134,7 @@ def replay(layer: Literal["canonical", "derived"], dataset_id: str) -> RunRow:
 
 CLI `chronoforge pipeline run --dataset DS [--start --end --mode incremental|backfill] [--all-due] [--dry-run]`——构造 AcquisitionJob（§2）；`--all-due` = 遍历 dataset_registry 中 `enabled` 且 checkpoint.last_success_time + frequency 到期的 dataset（自动 incremental 模式）。APScheduler 评估推迟至 P1（架构 06 D10 PROVISIONAL）。
 
-## 7. 流式路径接口预留（P1，liquidation WebSocket）
+## 7. 流式路径接口预留（P1，liquidation WebSocket——未实现，设计预留）
 
 ```python
 class StreamCollector(Protocol):

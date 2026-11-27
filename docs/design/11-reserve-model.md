@@ -1,5 +1,12 @@
 # D11. 准备金结构模型（reserve_forecast）
 
+| 项 | 值 |
+|---|---|
+| 文档类型 | 设计（D11，实现镜像文档——事实均从源码读出） |
+| 状态 | 生效（实现状态：已实现；关键常量已抽验一致） |
+| 依据 | scripts/reserve_forecast.py#L80-L108（常量区）、#L179-L182 |
+| 最后核对 | 2026-11-27（对照 HEAD=410d3a8：MODEL_VERSION/HORIZONS/_PANEL_SERIES 33 条/_DISTRICTS 12/_SOMA_ENTITIES 9/_MIN_SEASONAL_SAMPLES=5/_BAND_WINDOW_YEARS=5/_QUANTILES=(0.05,0.95)/_VINTAGE_ARCHIVE_FLOOR=2013-04-18 全部与代码一致） |
+
 | 项 | 内容 |
 |---|---|
 | 实现 | `scripts/reserve_forecast.py` |

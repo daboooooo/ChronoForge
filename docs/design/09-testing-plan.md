@@ -1,5 +1,12 @@
 # D09 — 测试计划
 
+| 项 | 值 |
+|---|---|
+| 文档类型 | 设计（D09，测试用例清单与 CI 契约） |
+| 状态 | 生效（§2 importlinter 块已按 .importlinter 实况更新；markers/CI 与 pyproject/workflows 一致） |
+| 依据 | pyproject.toml#L50-L55、.importlinter、.github/workflows/ci.yml、tests/ 目录实况 |
+| 最后核对 | 2026-11-27（对照 HEAD=410d3a8） |
+
 依据：架构 07 + D01–D08 各"测试依据"条目。本文件汇总为可执行用例清单；TC-ID 即 pytest 用例 docstring 首行，与本文档一一对应。
 
 ## 1. 目录与映射
@@ -19,13 +26,18 @@
 ## 2. Architecture Tests（.importlinter 完整文件 + 附加断言）
 
 ```ini
+# .importlinter 实况（2026-11-27；审计 H-A2/M-A1：wiring 提升顶层组合根、
+# report 包入 layers、新增 kline_analysis 依赖单向契约）
 [importlinter]
-root_package = chronoforge
+root_packages =
+    chronoforge
+    kline_analysis
 [importlinter:contract:layers]
 name = Layered dependency
 type = layers
 layers =
-    chronoforge.cli
+    chronoforge.cli | chronoforge.report
+    chronoforge.wiring
     chronoforge.pipeline
     chronoforge.features | chronoforge.research
     chronoforge.quality | chronoforge.registry | chronoforge.connectors | chronoforge.storage
@@ -34,8 +46,18 @@ layers =
 [importlinter:contract:forbidden_research_connectors]
 name = research must not import connectors
 type = forbidden
-source_modules = chronoforge.research, chronoforge.features
-forbidden_modules = chronoforge.connectors
+source_modules =
+    chronoforge.research
+    chronoforge.features
+forbidden_modules =
+    chronoforge.connectors
+[importlinter:contract:forbidden_kline_chronoforge]
+name = kline_analysis must not import chronoforge（依赖单向：chronoforge → kline_analysis）
+type = forbidden
+source_modules =
+    kline_analysis
+forbidden_modules =
+    chronoforge
 ```
 
 附加（pytest 内省断言）：① views.py 注册视图集合 == CanonicalType 集合；② quality 规则注册表无重复 rule_id；③ logging 事件词表 == 代码中实际事件名集合。

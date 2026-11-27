@@ -1,5 +1,12 @@
 # D04 — Connector 详细设计
 
+| 项 | 值 |
+|---|---|
+| 文档类型 | 设计（D04，连接器契约与源规格） |
+| 状态 | 生效（§1 协议与 base.py 逐行一致；§4.1–4.14 全部 14 源已实现；台账 C3） |
+| 依据 | connectors/base.py#L104-L146、wiring.py#L85-L167、registry/service.py#L63-L137、docs/事实基准.md §3 |
+| 最后核对 | 2026-11-27（对照 HEAD=410d3a8） |
+
 依据：架构 02/05/06。本文档定义连接器协议、限流/重试实现、各 P0 源规格。实施前必须逐条核对官方 API 文档并记录到 source_registry（架构 05 §3，需求 §44）。
 
 ## 1. 协议（connectors/base.py）
@@ -40,6 +47,7 @@ class DataConnector(Protocol):
 ```
 
 - connector **不落盘、不写库**（架构 02 边界规则 6）；`normalize` 输出必含 provenance 字段（raw_record_id 由 pipeline 注入回调 `raw_ref_provider`）
+- 2026-11-27 核对：上述代码块与 `connectors/base.py#L25-L146` 逐构件一致（实现状态：已实现）。细节：`HealthStatus` 为 dataclass（#L85-L97）；`checkpoint_from(raw: RawBatch | list[Any])`；`normalize/validate` 参数与返回以协议实际签名为准（`normalize -> list[Any]`、`validate -> QualityReport`）。
 
 ### 1.1 `row_units` 契约（审计 C-N2 方案 B）
 
@@ -66,7 +74,7 @@ HTTP 映射：401/403→AuthError；429→RateLimitError；400/404/422→Provide
 
 ## 4. 源规格表
 
-§4.1~4.7 为 P0 源（原始需求范围）；§4.8~4.11 为后续追加的源（ETF 资金流 / 情绪指数 / 链上供给 / 全市场指标），规格以已落地实现为准。
+§4.1~4.7 为 P0 源（原始需求范围）；§4.8~4.14 为后续追加的源（ETF 资金流 / 情绪指数 / 链上供给 / 全市场指标 / 财政部 Fiscal Data / 季度再融资 / NY Fed Markets Data），全部已实现并在 `DEFAULT_SOURCES`（14 条，registry/service.py#L63-L137；构造与缺 key 校验 wiring.py#L85-L167），规格以已落地实现为准。
 
 ### 4.1 binance_spot（直连，REST）
 
