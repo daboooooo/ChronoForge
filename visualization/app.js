@@ -178,18 +178,29 @@
       console.warn(`[chart ${id}] 所在 pane 未激活，跳过渲染`);
       return;
     }
-    const inst = echarts.init(dom, null, { renderer: "canvas" });
-    instances[id] = inst;
-    renderers[id](inst);
-    // 渲染后断言：尺寸与系列数据都不能为空，否则丢弃实例并留下可见提示（不再静默空白）
-    const opt = inst.getOption();
-    const series = (opt && opt.series) || [];
-    const hasData = series.some((s) => Array.isArray(s.data) && s.data.length > 0);
-    if (!dom.clientWidth || !dom.clientHeight || !hasData) {
-      console.warn(`[chart ${id}] 渲染断言失败：${dom.clientWidth}×${dom.clientHeight}，系列 ${series.length} 个，数据非空=${hasData}`);
-      inst.dispose();
-      delete instances[id];
-      dom.innerHTML = `<div class="chart-fail" style="padding:20px;color:#ff5c5c;font-size:12px">图表渲染断言失败：容器 ${dom.clientWidth}×${dom.clientHeight} px，系列 ${series.length} 个，数据非空=${hasData}。已丢弃实例，切换 Tab 会重试。</div>`;
+    // 审计 M-N4：单图渲染异常必须隔离——否则 forEach 中断，后续图表全部不渲染
+    try {
+      const inst = echarts.init(dom, null, { renderer: "canvas" });
+      instances[id] = inst;
+      renderers[id](inst);
+      // 渲染后断言：尺寸与系列数据都不能为空，否则丢弃实例并留下可见提示（不再静默空白）
+      const opt = inst.getOption();
+      const series = (opt && opt.series) || [];
+      const hasData = series.some((s) => Array.isArray(s.data) && s.data.length > 0);
+      if (!dom.clientWidth || !dom.clientHeight || !hasData) {
+        console.warn(`[chart ${id}] 渲染断言失败：${dom.clientWidth}×${dom.clientHeight}，系列 ${series.length} 个，数据非空=${hasData}`);
+        inst.dispose();
+        delete instances[id];
+        dom.innerHTML = `<div class="chart-fail" style="padding:20px;color:#ff5c5c;font-size:12px">图表渲染断言失败：容器 ${dom.clientWidth}×${dom.clientHeight} px，系列 ${series.length} 个，数据非空=${hasData}。已丢弃实例，切换 Tab 会重试。</div>`;
+      }
+    } catch (e) {
+      console.warn(`[chart ${id}] 渲染异常：`, e);
+      if (instances[id]) {
+        instances[id].dispose();
+        delete instances[id];
+      }
+      const msg = e && e.message ? e.message : String(e);
+      dom.innerHTML = `<div class="chart-fail" style="padding:20px;color:#ff5c5c;font-size:12px">图表渲染异常：${msg}。切换 Tab 会重试。</div>`;
     }
   }
   function resizeAll() {
