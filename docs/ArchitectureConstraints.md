@@ -6,6 +6,13 @@ Primary Language: Python
 Status: Mandatory
 Scope: Entire project
 
+| 项 | 值 |
+|---|---|
+| 文档类型 | 架构治理 / 项目约束（规范源） |
+| 状态 | 生效（Mandatory） |
+| 类目标注 | 本文件 §1–§87 中"禁止/必须"条目为 **Normative**；"推荐/应尽可能"条目为 **Informative**（允许记录理由后偏离）。全文暂无 Decision 记录与 Open Issue 条目。实现事实核对一律以 docs/事实基准.md 为准，本文件不承载项目实现细节 |
+| 最后核对 | 2026-11-27（章节编号 §1–§87 连续性核对；内部无失效交叉引用；外部引用占位符已修复并补 URL） |
+
 ⸻
 
 1. Purpose
@@ -401,7 +408,7 @@ knowledge time
 decision time
 execution time
 
-金融数据的时间语义应参考成熟量化平台对于 streaming/event-based analysis 的设计，而不是简单地把整个 DataFrame 当作无时间边界的数据集合。LEAN 的设计明确将历史分析建模为时间流，以减少 look-ahead bias。(量子连接)
+金融数据的时间语义应参考成熟量化平台对于 streaming/event-based analysis 的设计，而不是简单地把整个 DataFrame 当作无时间边界的数据集合。LEAN 的设计明确将历史分析建模为时间流，以减少 look-ahead bias。（出处：QuantConnect 官方文档，https://www.quantconnect.com/docs/ ，核对 2026-11-27）
 
 ⸻
 
@@ -509,7 +516,7 @@ Python / Pandas / Polars
    ↓
 Research / Analytics
 
-Parquet 的列式存储适合分析型读取，并允许通过 Row Group / Column Chunk 等机制减少不必要的数据读取；DuckDB 则适合直接对本地分析数据进行 SQL 查询。(Apache Arrow)
+Parquet 的列式存储适合分析型读取，并允许通过 Row Group / Column Chunk 等机制减少不必要的数据读取；DuckDB 则适合直接对本地分析数据进行 SQL 查询。（出处：Apache Parquet 官方文档，https://parquet.apache.org/docs/ ；DuckDB 官方文档，https://duckdb.org/docs/ ，核对 2026-11-27）
 
 但：
 
@@ -699,7 +706,7 @@ symbol == permanent identity
 * Option expiration
 * Settlement changes
 
-成熟量化系统通常将数据标准化、公司行为和合约连续性作为核心数据问题，而不是简单的价格清洗。LEAN 的数据模型就是一个可参考的成熟案例。(虚拟交易引擎 - QuantConnect.com)
+成熟量化系统通常将数据标准化、公司行为和合约连续性作为核心数据问题，而不是简单的价格清洗。LEAN 的数据模型就是一个可参考的成熟案例。（出处：QuantConnect LEAN 官方文档，https://www.quantconnect.com/docs/ ，核对 2026-11-27）
 
 ⸻
 
@@ -727,7 +734,7 @@ Production
         ↓
 直接进入生产
 
-成熟量化研究流程通常先在研究环境验证假设，再进入回测；研究和回测的数据访问方式也应该尽量保持一致。(量子连接)
+成熟量化研究流程通常先在研究环境验证假设，再进入回测；研究和回测的数据访问方式也应该尽量保持一致。（出处：QuantConnect 官方文档，https://www.quantconnect.com/docs/ ，核对 2026-11-27）
 
 ⸻
 
@@ -1649,7 +1656,7 @@ Research
 
 Notebook 不应该成为核心生产逻辑的唯一实现。
 
-成熟研究环境也通常允许研究代码复用项目中的正式代码，而不是让 notebook 成为孤立代码库。(量子连接)
+成熟研究环境也通常允许研究代码复用项目中的正式代码，而不是让 notebook 成为孤立代码库。（出处：QuantConnect 官方文档，https://www.quantconnect.com/docs/ ，核对 2026-11-27）
 
 ⸻
 

@@ -16,6 +16,13 @@
 [![License](https://img.shields.io/badge/License-Apache--2.0-green)](LICENSE)
 [![Status](https://img.shields.io/badge/Status-0.1.0%20alpha-orange)]()
 
+| 项 | 值 |
+|---|---|
+| 文档类型 | 使用说明 / 项目规范源（README） |
+| 状态 | 生效 |
+| 依据 | src/chronoforge/ 代码实况；事实核对以 docs/事实基准.md 为准 |
+| 最后核对 | 2026-11-27（对照代码 HEAD=410d3a8 快照） |
+
 ---
 
 ## TL;DR
@@ -587,6 +594,7 @@ cp .env.example .env
 | `CHRONOFORGE_QUALITY_BLOCK` | `Q-SCHEMA-001,Q-PROV-001` | Quality rules that block ingestion |
 | `CHRONOFORGE_NORMALIZE_ERROR_THRESHOLD` | `0.10` | Normalize error-rate threshold |
 | `CHRONOFORGE_NORMALIZE_DROP_THRESHOLD` | `0.5` | Row-level drop-rate threshold (non-whitelisted skipped rows / attempted rows; audit A-8) |
+| `CHRONOFORGE_NORMALIZE_DROP_MIN_UNITS` | `10` | Minimum sample size (row units) for the drop-rate gate — below it the ratio penalty is waived and skipped rows are recorded as source-side anomalies (audit A-8; settings.py `normalize_drop_min_units`) |
 | `CHRONOFORGE_QUERY_MAX_ROWS` | `200000` | Default query row limit (hard cap on `query()`) |
 | `CHRONOFORGE_OHLCV_CHUNK_BARS` | `200` | Target bars per OHLCV chunk for long intervals |
 | `CHRONOFORGE_VERSION` | `0.1.0` | Version embedded in logs / SEC User-Agent |
@@ -687,15 +695,16 @@ chronoforge/
 ├── src/chronoforge/
 │   ├── cli/                    # CLI commands (thin layer, zero business logic)
 │   │   ├── main.py             # Typer app entry point
-│   │   ├── _wiring.py          # Dependency injection & service construction
 │   │   ├── pipeline_cmd.py     # pipeline run/replay/status/circuit-reset
 │   │   ├── query_cmd.py        # query (top-level command)
 │   │   ├── dataset_cmd.py      # dataset add
 │   │   ├── registry_cmd.py     # registry sync/list-sources/list-datasets
 │   │   ├── quality_cmd.py      # quality report
 │   │   └── research_cmd.py     # research reproduce
+│   ├── wiring.py               # Dependency injection & service construction (top-level)
 │   ├── config/
-│   │   └── settings.py         # Settings via pydantic-settings
+│   │   ├── settings.py         # Settings via pydantic-settings
+│   │   └── update_schedule.py
 │   ├── connectors/             # Data source adapters
 │   │   ├── base.py             # DataConnector protocol
 │   │   ├── binance_spot.py
@@ -710,7 +719,9 @@ chronoforge/
 │   │   ├── coinmetrics.py      # On-chain / supply asset metrics
 │   │   ├── coinmarketcap.py    # Global metrics (BTC dominance, market cap)
 │   │   ├── treasury_fiscal.py  # U.S. Treasury Fiscal Data (DTS/auctions/MTS)
-│   │   └── treasury_refunding.py  # Quarterly Refunding announcements
+│   │   ├── treasury_refunding.py  # Quarterly Refunding announcements
+│   │   ├── nyfed.py            # NY Fed Markets API (SRF usage)
+│   │   └── ratelimit.py / retry.py / errors.py / normalize_stats.py
 │   ├── models/                 # Canonical data models
 │   │   ├── base.py             # BaseRecord (schema + provenance + quality)
 │   │   ├── enums.py            # CanonicalType enum (32 types)
@@ -718,25 +729,39 @@ chronoforge/
 │   │   ├── derivatives.py
 │   │   ├── macro.py
 │   │   ├── treasury.py         # Treasury (TGA) canonical types
-│   │   └── ...
+│   │   └── ...                 # derived / fundamental / identity / positioning /
+│   │                           # prediction / quality / reference / text
 │   ├── storage/                # Storage layer
 │   │   ├── meta.py             # MetaStore (SQLite: registry, run_log, checkpoints)
 │   │   ├── raw.py              # RawStore (JSONL append-only)
 │   │   ├── canonical.py        # CanonicalStore (Parquet merge-rewrite upsert)
 │   │   ├── views.py            # DuckDB view registration
-│   │   └── consistency.py      # Startup repair (lock release, orphan cleanup)
+│   │   ├── consistency.py      # Startup repair (lock release, orphan cleanup)
+│   │   └── migrations/         # SQLite schema migrations (0001–0006)
 │   ├── pipeline/               # Pipeline orchestration
 │   │   ├── runner.py           # PipelineRunner (7-stage executor)
 │   │   ├── replay.py           # Layer replay service
-│   │   └── windows.py          # Windowed execution
+│   │   ├── windows.py          # Windowed execution
+│   │   ├── cursor.py
+│   │   └── state.py            # RunStatus state machine
 │   ├── quality/                # Quality rules
-│   │   └── rules.py            # Rule evaluation engine
+│   │   ├── rules.py            # Rule evaluation engine (22 rules)
+│   │   ├── report.py
+│   │   └── calendar.py / continuity.py
 │   ├── research/               # Research utilities
-│   │   └── query.py            # DuckDBQueryService + snapshot reproduction
+│   │   ├── query.py            # DuckDBQueryService
+│   │   └── snapshot.py         # Snapshot reproduction
+│   ├── report/                 # Unified report generation (facts / metrics / narrative / render ...)
+│   ├── features/               # Derived feature engine
 │   ├── registry/               # Registry service
-│   │   └── service.py          # Source/dataset registry operations
-│   └── security/               # Security primitives
-│       └── secret.py           # SecretStr wrapper
+│   │   └── service.py          # Source/dataset registry operations (14 sources)
+│   ├── security/               # Security primitives
+│   │   ├── secret.py           # SecretStr wrapper
+│   │   └── redact.py
+│   ├── logging.py              # Structured logging (auto/rich/json profiles)
+│   ├── timeutil.py             # Time helpers
+│   ├── ui.py                   # Terminal rendering helpers
+│   └── exceptions.py           # Exception hierarchy
 ├── tests/                      # Test suite
 ├── docs/                       # Architecture + design + implementation tasks
 ├── pyproject.toml

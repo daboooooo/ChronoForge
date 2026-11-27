@@ -1,6 +1,20 @@
 ChronoForge 金融数据基础设施
 
-Data Sources & Canonical Data Types Specification v1.0
+Data Sources & Canonical Data Types Specification v1.1
+
+| 项 | 值 |
+|---|---|
+| 文档类型 | 规范（数据源与 Canonical 类型） |
+| 状态 | 生效（设计规范；实现状态以 v1.1 行内标注为准） |
+| 依据 | src/chronoforge/ 代码实况；事实核对以 docs/事实基准.md 为准 |
+| 最后核对 | 2026-11-27（对照代码 HEAD=410d3a8 快照） |
+
+**修订记录**
+
+| 版本 | 日期 | 说明 |
+|---|---|---|
+| v1.0 | — | 初版设计规范（设计意图全部保留） |
+| v1.1 | 2026-11-27 | 原地修订：§3/§5 为未实现数据源、§4 为未实现类型标注"规划项（未实现）"；§4 补 Treasury/TGA 5 类型（对齐 32 类型基准）；§37/§38 标注与实际 Connector 协议（src/chronoforge/connectors/base.py）的差异。不删除任何设计意图。 |
 
 本文定义 ChronoForge 第一阶段金融数据基础设施的数据源、数据类型、标准化边界、时间语义和数据分层原则。
 
@@ -102,21 +116,27 @@ Yahoo          Fed                          │
 
 第一阶段正式纳入以下数据源。
 
-数据源	类型	主要用途	优先级
-CCXT	Exchange abstraction	多交易所统一访问	P0
-Binance Spot	Crypto exchange	Spot 行情	P0
-Binance Futures	Crypto derivatives	Futures / Perpetual / Funding / OI / Liquidation	P0
-Deribit	Crypto derivatives	Options / Futures / IV / Greeks / OI	P0
-Yahoo Finance	Traditional market	股票 / ETF / 指数 / FX	P0
-FRED	Macro	美国宏观经济	P0
-SEC EDGAR	Fundamental	美国上市公司财报 / XBRL / filings	P0
-CFTC COT	Positioning	Futures positioning	P1
-BLS	Macro	CPI / Employment / Wages 等	P1
-BEA	Macro	GDP / PCE / Income / Corporate Profits	P1
-Federal Reserve	Macro	Monetary / Banking / Fed data	P1
-Polymarket	Prediction Market	市场隐含概率 / 事件预测	P1
-GDELT	News / Text	新闻与事件文本	P2
-RSS / 官方新闻源	News / Text	新闻 / 公告 / 新闻稿	P2
+| 数据源 | 类型 | 主要用途 | 优先级 | 实现状态（v1.1 核对） |
+|---|---|---|---|---|
+| CCXT | Exchange abstraction | 多交易所统一访问 | P0 | 已实现（ccxt 桥接层） |
+| Binance Spot | Crypto exchange | Spot 行情 | P0 | 已实现 |
+| Binance Futures | Crypto derivatives | Futures / Perpetual / Funding / OI / Liquidation | P0 | 已实现 |
+| Deribit | Crypto derivatives | Options / Futures / IV / Greeks / OI | P0 | 已实现 |
+| Yahoo Finance | Traditional market | 股票 / ETF / 指数 / FX | P0 | 已实现 |
+| FRED | Macro | 美国宏观经济 | P0 | 已实现 |
+| SEC EDGAR | Fundamental | 美国上市公司财报 / XBRL / filings | P0 | 已实现 |
+| CFTC COT | Positioning | Futures positioning | P1 | 规划项（未实现） |
+| BLS | Macro | CPI / Employment / Wages 等 | P1 | 规划项（未实现） |
+| BEA | Macro | GDP / PCE / Income / Corporate Profits | P1 | 规划项（未实现） |
+| Federal Reserve | Macro | Monetary / Banking / Fed data | P1 | 规划项（未实现） |
+| Polymarket | Prediction Market | 市场隐含概率 / 事件预测 | P1 | 规划项（未实现） |
+| GDELT | News / Text | 新闻与事件文本 | P2 | 规划项（未实现） |
+| RSS / 官方新闻源 | News / Text | 新闻 / 公告 / 新闻稿 | P2 | 规划项（未实现） |
+
+**实现状态说明（v1.1）**：截至 2026-11-27，实际实现的数据源共 14 个，权威清单为 `src/chronoforge/registry/service.py#L63-L137`（见 docs/事实基准.md §3）。与上表白名单的差异：
+
+* 上表 P1/P2 源（CFTC COT / BLS / BEA / Federal Reserve / Polymarket / GDELT / RSS）均未实现，保留为规划项，设计意图不变；
+* 实现阶段另追加了白名单外的源：SoSoValue、Alternative.me、Coin Metrics、CoinMarketCap、U.S. Treasury Fiscal Data、U.S. Treasury Quarterly Refunding、NY Fed Markets。
 
 明确排除：
 
@@ -129,6 +149,8 @@ CoinGecko
 4. Canonical Data Type
 
 ChronoForge 第一阶段定义以下标准数据类型。
+
+**实现基准（v1.1）**：实现以 `CanonicalType` 枚举为准，共 32 类型 × 9 组（`src/chronoforge/models/enums.py#L19-L54`，完整清单见 docs/事实基准.md §4）。本章未实现的类型标注"规划项（未实现）"；实现阶段另新增了 Treasury/TGA 组（见 §4.11）。
 
 4.1 Market
 
@@ -144,12 +166,12 @@ OPEN_INTEREST	未平仓合约数量/价值
 
 4.2 Derivatives
 
-Type	含义
-FUTURE	交割合约
-PERPETUAL	永续合约
-OPTION	期权合约及其市场数据
-IMPLIED_VOLATILITY	隐含波动率
-GREEKS	Delta / Gamma / Vega / Theta / Rho 等
+Type	含义	实现状态（v1.1）
+FUTURE	交割合约	规划项（未实现）
+PERPETUAL	永续合约	规划项（未实现；永续市场数据由 binance_futures 源经 TRADE/OHLCV/FUNDING/OPEN_INTEREST/LIQUIDATION_* 等类型承载，不单设 PERPETUAL 类型）
+OPTION	期权合约及其市场数据	已实现
+IMPLIED_VOLATILITY	隐含波动率	已实现
+GREEKS	Delta / Gamma / Vega / Theta / Rho 等	已实现
 
 ⸻
 
@@ -237,10 +259,10 @@ implied_probability = 0.72
 
 4.8 Text
 
-Type	含义
-TEXT_MESSAGE	新闻、公告、社交媒体、文章等
-TEXT_EVENT	从文本中识别出的事件
-SENTIMENT	从文本派生的情绪指标
+Type	含义	实现状态（v1.1）
+TEXT_MESSAGE	新闻、公告、社交媒体、文章等	已实现（枚举成员；连接器未接入文本源）
+TEXT_EVENT	从文本中识别出的事件	已实现（枚举成员；连接器未接入文本源）
+SENTIMENT	从文本派生的情绪指标	规划项（未实现）
 
 SENTIMENT 不属于 Raw Data。
 
@@ -256,10 +278,10 @@ Derived Sentiment
 
 4.9 Reference
 
-Type	含义
-STRUCTURED	公司、交易所、市场、合约、Token 等 metadata
-ENTITY	标准化金融实体
-INSTRUMENT	标准化金融工具
+Type	含义	实现状态（v1.1）
+STRUCTURED	公司、交易所、市场、合约、Token 等 metadata	规划项（未实现）
+ENTITY	标准化金融实体	已实现（枚举成员）
+INSTRUMENT	标准化金融工具	已实现（枚举成员）
 
 ⸻
 
@@ -284,7 +306,24 @@ Z-score
 
 ⸻
 
+4.11 Treasury / TGA
+
+实现阶段新增（TGA 契约变更追加，`src/chronoforge/models/enums.py#L36-L41`；类型定义见 `src/chronoforge/models/treasury.py#L1-L11`）：
+
+Type	含义
+TREASURY_ACCOUNT_BALANCE	DTS Table I 账户余额行（TGA 余额）
+TREASURY_CASH_FLOW	DTS Table II/IV/V 现金流行
+TREASURY_DEBT_TRANSACTION	DTS Table IIIA/IIIB 债务交易行
+TREASURY_AUCTION	Treasury 拍卖公告/结果
+TREASURY_ANNOUNCEMENT	Quarterly Refunding 结构化公告（revision 类）
+
+以上 5 类型均已实现，由 treasury_fiscal / treasury_refunding 源承载（见 §3 实现状态说明）。
+
+⸻
+
 5. Data Source × Data Type 总表
+
+**状态标注（v1.1）**：本表为 v1.0 设计期能力规划矩阵，基于 §3 白名单。其中 CFTC COT / BLS / BEA / Federal Reserve / Polymarket / GDELT / RSS 行对应的源未实现，FUTURE / PERPETUAL / STRUCTURED 等列对应的类型未实现（见 §4）。运行时实际能力以各 Connector 的 `capabilities()` 返回的 CapabilityMatrix 为准（`src/chronoforge/connectors/base.py#L66-L82`）。本表保留设计意图，不作为运行时能力对照表。
 
 数据源	TICKER	TRADE	OHLCV	ORDERBOOK	FUNDING	OI	LIQUIDATION	FUTURE	PERPETUAL	OPTION	IV/Greeks	POSITION	EVENT	TEXT	FUNDAMENTAL
 CCXT	✓	✓	✓	✓	✓*	✓*	✓*	✓*	✓*	✓*	✓*	—	—	—	—
@@ -1513,6 +1552,13 @@ fetch_documents()
 
 但公共接口不应强行要求所有 source 实现所有方法。
 
+**实现状态（v1.1）**：实际协议为 `DataConnector` Protocol（`src/chronoforge/connectors/base.py#L104-L146`），公共成员为：`source_id` 属性、`capabilities()`、`health()`、`discover()`、`fetch()`、`normalize()`、`validate()`、`checkpoint_from()`、`row_units()`。与本节设计接口的差异及原因：
+
+* `checkpoint()` 实现为 `checkpoint_from()`——checkpoint 由已返回的批次推导（cursor = 最后一个已落盘且通过校验的 chunk 右边界），而非连接器自行汇报状态；
+* 新增 `row_units()`——行级丢弃门禁要求连接器声明候选行单位数，未实现时 Runner 拒绝执行、不降级为 0（审计 A-8）；
+* `capabilities()` 为 Protocol 必选成员（返回 CapabilityMatrix），统一支撑 §38 的能力发现；
+* `fetch_trades()` 等按类型的扩展方法未纳入公共接口——类型差异由 dataset params 驱动统一的 `fetch()`，保持公共接口最小面。
+
 ⸻
 
 38. Capability Discovery
@@ -1536,6 +1582,8 @@ connector.capabilities()
   "option": false,
   "greeks": false
 }
+
+**实现形态（v1.1）**：`capabilities()` 实际返回 CapabilityMatrix（`canonical_types`、`intervals`、`supports_revision`、`supports_websocket`、`max_history_days`，见 `src/chronoforge/connectors/base.py#L66-L82`），而非按类型的布尔字典；语义与本节一致——能力必须显式发现，不得静态假定。
 
 原因：
 
