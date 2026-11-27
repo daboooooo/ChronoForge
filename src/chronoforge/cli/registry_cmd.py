@@ -7,8 +7,7 @@ import json
 
 import typer
 
-from chronoforge import ui
-from chronoforge.cli import _wiring
+from chronoforge import ui, wiring
 from chronoforge.config.settings import Settings
 from chronoforge.connectors.errors import ChronoForgeError
 from chronoforge.registry import bootstrap_defaults, list_datasets, list_sources
@@ -22,7 +21,7 @@ def registry_sync() -> None:
     try:
         with contextlib.ExitStack() as stack:
             settings = Settings.load()
-            meta = _wiring.open_meta(settings)
+            meta = wiring.open_meta(settings)
             stack.callback(meta.close)  # 审计 SR-11：资源统一管理
             count = bootstrap_defaults(meta)
             ui.get_console().print(f"source_registry bootstrapped: {count} sources")
@@ -39,11 +38,11 @@ def registry_list_sources(
     try:
         with contextlib.ExitStack() as stack:
             settings = Settings.load()
-            meta = _wiring.open_meta(settings)
+            meta = wiring.open_meta(settings)
             stack.callback(meta.close)  # 审计 SR-11：资源统一管理
             rows = list_sources(meta)
             if as_json:
-                typer.echo(json.dumps(_wiring.to_jsonable(rows), ensure_ascii=False))
+                typer.echo(json.dumps(wiring.to_jsonable(rows), ensure_ascii=False))
                 return
             if not rows:
                 ui.print_hint(
@@ -75,11 +74,11 @@ def registry_list_datasets(
     try:
         with contextlib.ExitStack() as stack:
             settings = Settings.load()
-            meta = _wiring.open_meta(settings)
+            meta = wiring.open_meta(settings)
             stack.callback(meta.close)
             rows = list_datasets(meta, source_id=source)
             if as_json:
-                typer.echo(json.dumps(_wiring.to_jsonable(rows), ensure_ascii=False))
+                typer.echo(json.dumps(wiring.to_jsonable(rows), ensure_ascii=False))
                 return
             if not rows:
                 ui.print_hint("(no datasets)")

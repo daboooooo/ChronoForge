@@ -1,6 +1,6 @@
 """CLI 单元测试（D08 §2/§6，TC-X-002/003/004 + GWT + 边界/失败组）。
 
-映射测试经 monkeypatch _wiring 组合根（stub runner/service），真实渲染路径
+映射测试经 monkeypatch wiring 组合根（stub runner/service），真实渲染路径
 （registry sync/dataset add/status/quality report）走真实 MetaStore。
 """
 
@@ -22,7 +22,7 @@ import pytest
 import typer
 from typer.testing import CliRunner
 
-from chronoforge.cli import _wiring
+from chronoforge import wiring
 from chronoforge.cli.main import app
 from chronoforge.config.settings import Settings
 from chronoforge.connectors.errors import ChronoForgeError, ConfigError
@@ -129,13 +129,13 @@ class TestPipelineRun:
         stub = _StubRunner()
         connector_seen: dict[str, Any] = {}
         monkeypatch.setattr(
-            _wiring, "build_connector", lambda sid, s, params: connector_seen.update(
+            wiring, "build_connector", lambda sid, s, params: connector_seen.update(
                 source_id=sid, params=params
             )
             or object()
         )
         monkeypatch.setattr(
-            _wiring, "build_runner", lambda s, m, c, sid, stack=None: stub
+            wiring, "build_runner", lambda s, m, c, sid, stack=None: stub
         )
 
         result = runner.invoke(
@@ -156,8 +156,8 @@ class TestPipelineRun:
         self, monkeypatch: pytest.MonkeyPatch, cli_env: dict[str, Path], registered: str
     ) -> None:
         stub = _StubRunner()
-        monkeypatch.setattr(_wiring, "build_connector", lambda *a: object())
-        monkeypatch.setattr(_wiring, "build_runner", lambda *a: stub)
+        monkeypatch.setattr(wiring, "build_connector", lambda *a: object())
+        monkeypatch.setattr(wiring, "build_runner", lambda *a: stub)
         result = runner.invoke(
             app,
             [
@@ -183,8 +183,8 @@ class TestPipelineRun:
             canonical_type="OHLCV", entity_id="ETHUSDT", params={},
         )
         stub = _StubRunner()
-        monkeypatch.setattr(_wiring, "build_connector", lambda *a: object())
-        monkeypatch.setattr(_wiring, "build_runner", lambda *a: stub)
+        monkeypatch.setattr(wiring, "build_connector", lambda *a: object())
+        monkeypatch.setattr(wiring, "build_runner", lambda *a: stub)
         result = runner.invoke(app, ["pipeline", "run", "--all-due"])
         assert result.exit_code == 0, result.output
         assert [j.dataset_id for j in stub.jobs] == ["ds_ok", "ds_ok2"]
@@ -203,7 +203,7 @@ class TestPipelineRun:
             nonlocal ran
             ran = True
 
-        monkeypatch.setattr(_wiring, "build_runner", _boom)
+        monkeypatch.setattr(wiring, "build_runner", _boom)
         result = runner.invoke(
             app,
             ["pipeline", "run", "--dataset", "ds_ok", "--dry-run"],
@@ -212,7 +212,7 @@ class TestPipelineRun:
         assert "job dataset=ds_ok" in result.output
         assert "mode=incremental" in result.output
         assert not ran  # runner 未被构造
-        assert _wiring.list_runs(meta) == []  # run_log 无写入
+        assert wiring.list_runs(meta) == []  # run_log 无写入
 
     def test_run_unknown_dataset_fails(
         self, cli_env: dict[str, Path], meta: MetaStore
@@ -271,7 +271,7 @@ class TestPipelineReplayStatus:
 
         monkeypatch.setattr(replay_module, "replay", _fake_replay)
         monkeypatch.setattr(
-            _wiring, "build_connector", lambda *a, **kw: object()
+            wiring, "build_connector", lambda *a, **kw: object()
         )
         result = runner.invoke(
             app,
@@ -412,7 +412,7 @@ class TestDatasetAdd:
             ],
         )
         assert result.exit_code == 0, result.output
-        rows = _wiring_list_datasets_json()
+        rows = _list_datasets_json()
         row = next(r for r in rows if r["dataset_id"] == "ds_new")
         assert row["canonical_type"] == "TRADE"
         assert row["entity_id"] == "ETHUSDT"  # 缺省取 params.symbol
@@ -553,7 +553,7 @@ class TestDisabledDatasetDefaults:
         assert self._enabled(meta, self.DISABLED_ID) == 0
 
 
-def _wiring_list_datasets_json() -> list[dict[str, Any]]:
+def _list_datasets_json() -> list[dict[str, Any]]:
     """经组合根读取 dataset_registry（复用 registry.service）。"""
     from chronoforge.registry import list_datasets
 
@@ -602,7 +602,7 @@ class TestQuery:
     ) -> _StubQueryService:
         stub = _StubQueryService(frame, n)
         monkeypatch.setattr(
-            _wiring, "open_query_service", lambda s, m: (stub, _StubCon())
+            wiring, "open_query_service", lambda s, m: (stub, _StubCon())
         )
         return stub
 
@@ -675,7 +675,7 @@ class TestQuery:
                 raise ValueError("Dataset not found: ghost")
 
         monkeypatch.setattr(
-            _wiring, "open_query_service", lambda s, m: (_Raising(), _StubCon())
+            wiring, "open_query_service", lambda s, m: (_Raising(), _StubCon())
         )
         result = runner.invoke(app, ["query", "--dataset", "ghost", "--json"])
         assert result.exit_code == 1
@@ -761,7 +761,7 @@ class TestResearchReproduce:
         frame = pl.DataFrame({"x": [1]})
         stub = _StubQueryService(frame, 1)
         monkeypatch.setattr(
-            _wiring, "open_query_service", lambda s, m: (stub, _StubCon())
+            wiring, "open_query_service", lambda s, m: (stub, _StubCon())
         )
 
         result = runner.invoke(
@@ -807,13 +807,13 @@ class TestBuildConnector:
         """TC-X-002: FRED 无 key → ConfigError。"""
         settings = Settings_load()
         with pytest.raises(ConfigError, match="FRED_API_KEY"):
-            _wiring.build_connector("fred", settings, {})
+            wiring.build_connector("fred", settings, {})
 
     def test_fred_with_key_constructs(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setenv("FRED_API_KEY", "k-test")
-        connector = _wiring.build_connector("fred", Settings_load(), {})
+        connector = wiring.build_connector("fred", Settings_load(), {})
         assert type(connector).__name__ == "FREDConnector"
 
     def test_sosovalue_without_key_raises_config_error(self) -> None:
@@ -824,19 +824,19 @@ class TestBuildConnector:
         """
         settings = Settings_load(sosovalue_api_key="")
         with pytest.raises(ConfigError, match="SOSOVALUE_API_KEY"):
-            _wiring.build_connector("sosovalue", settings, {})
+            wiring.build_connector("sosovalue", settings, {})
 
     def test_sosovalue_with_key_constructs(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setenv("SOSOVALUE_API_KEY", "k-test")
-        connector = _wiring.build_connector("sosovalue", Settings_load(), {})
+        connector = wiring.build_connector("sosovalue", Settings_load(), {})
         assert type(connector).__name__ == "SoSoValueConnector"
         connector.close()
 
     def test_alternative_no_key_constructs(self) -> None:
         """Alternative.me 免费无 key，直接构造。"""
-        connector = _wiring.build_connector(
+        connector = wiring.build_connector(
             "alternative", Settings_load(), {}
         )
         assert type(connector).__name__ == "AlternativeConnector"
@@ -844,7 +844,7 @@ class TestBuildConnector:
 
     def test_coinmetrics_no_key_constructs(self) -> None:
         """Coin Metrics 社区层免费无 key，直接构造。"""
-        connector = _wiring.build_connector(
+        connector = wiring.build_connector(
             "coinmetrics", Settings_load(), {}
         )
         assert type(connector).__name__ == "CoinMetricsConnector"
@@ -852,7 +852,7 @@ class TestBuildConnector:
 
     def test_coinmarketcap_no_key_constructs(self) -> None:
         """CoinMarketCap 公开数据接口免费无 key，直接构造。"""
-        connector = _wiring.build_connector(
+        connector = wiring.build_connector(
             "coinmarketcap", Settings_load(), {}
         )
         assert type(connector).__name__ == "CoinMarketCapConnector"
@@ -860,7 +860,7 @@ class TestBuildConnector:
 
     def test_unknown_source_raises(self) -> None:
         with pytest.raises(ConfigError, match="Unknown source_id"):
-            _wiring.build_connector("nope", Settings_load(), {})
+            wiring.build_connector("nope", Settings_load(), {})
 
 
 # ── open_meta 启动修复（审计 SR-01，D03 §5.5）──────────────────────────
@@ -883,7 +883,7 @@ class TestOpenMetaStartupRepair:
         )
         meta.connection.commit()
 
-        repaired = _wiring.open_meta(Settings_load(), repair=True)
+        repaired = wiring.open_meta(Settings_load(), repair=True)
 
         row = repaired.connection.execute(
             "SELECT status, error_summary FROM run_log WHERE run_id = ?",
@@ -911,7 +911,7 @@ class TestOpenMetaStartupRepair:
         )
         meta.connection.commit()
 
-        opened = _wiring.open_meta(Settings_load())
+        opened = wiring.open_meta(Settings_load())
 
         row = opened.connection.execute(
             "SELECT status FROM run_log WHERE run_id = ?", (locked.run_id,)
@@ -957,9 +957,9 @@ class TestResourceLifecycle:
     ) -> None:
         events: list[str] = []
         monkeypatch.setattr(
-            _wiring, "build_connector", lambda *a, **k: _CloseSpyConnector(events)
+            wiring, "build_connector", lambda *a, **k: _CloseSpyConnector(events)
         )
-        monkeypatch.setattr(_wiring, "build_runner", lambda *a: _StubRunner())
+        monkeypatch.setattr(wiring, "build_runner", lambda *a: _StubRunner())
         meta_close = _spy_meta_close(monkeypatch)
 
         result = runner.invoke(app, ["pipeline", "run", "--dataset", "ds_ok"])
@@ -979,9 +979,9 @@ class TestResourceLifecycle:
 
         events: list[str] = []
         monkeypatch.setattr(
-            _wiring, "build_connector", lambda *a, **k: _CloseSpyConnector(events)
+            wiring, "build_connector", lambda *a, **k: _CloseSpyConnector(events)
         )
-        monkeypatch.setattr(_wiring, "build_runner", lambda *a: _BoomRunner())
+        monkeypatch.setattr(wiring, "build_runner", lambda *a: _BoomRunner())
         meta_close = _spy_meta_close(monkeypatch)
 
         result = runner.invoke(app, ["pipeline", "run", "--dataset", "ds_ok"])
@@ -1003,9 +1003,9 @@ class TestResourceLifecycle:
 
         events: list[str] = []
         monkeypatch.setattr(
-            _wiring, "build_connector", lambda *a, **k: _CloseSpyConnector(events)
+            wiring, "build_connector", lambda *a, **k: _CloseSpyConnector(events)
         )
-        monkeypatch.setattr(_wiring, "build_runner", _raise_exit)
+        monkeypatch.setattr(wiring, "build_runner", _raise_exit)
         meta_close = _spy_meta_close(monkeypatch)
 
         result = runner.invoke(app, ["pipeline", "run", "--dataset", "ds_ok"])
@@ -1032,8 +1032,8 @@ class TestResourceLifecycle:
             events.append("build")
             return _CloseSpyConnector(events)
 
-        monkeypatch.setattr(_wiring, "build_connector", _fake_build)
-        monkeypatch.setattr(_wiring, "build_runner", lambda *a: _StubRunner())
+        monkeypatch.setattr(wiring, "build_connector", _fake_build)
+        monkeypatch.setattr(wiring, "build_runner", lambda *a: _StubRunner())
         meta_close = _spy_meta_close(monkeypatch)
 
         result = runner.invoke(app, ["pipeline", "run", "--all-due"])
@@ -1063,7 +1063,7 @@ class TestResourceLifecycle:
         )
         events: list[str] = []
         monkeypatch.setattr(
-            _wiring, "build_connector", lambda *a, **k: _CloseSpyConnector(events)
+            wiring, "build_connector", lambda *a, **k: _CloseSpyConnector(events)
         )
         meta_close = _spy_meta_close(monkeypatch)
 
@@ -1088,7 +1088,7 @@ class TestResourceLifecycle:
 
         stub = _StubQueryService(pl.DataFrame({"x": [1]}), 1)
         monkeypatch.setattr(
-            _wiring, "open_query_service", lambda s, m: (stub, _SpyCon())
+            wiring, "open_query_service", lambda s, m: (stub, _SpyCon())
         )
         meta_close = _spy_meta_close(monkeypatch)
 
@@ -1113,7 +1113,7 @@ class TestResourceLifecycle:
                 raise ValueError("boom")
 
         monkeypatch.setattr(
-            _wiring, "open_query_service", lambda s, m: (_Raising(), _SpyCon())
+            wiring, "open_query_service", lambda s, m: (_Raising(), _SpyCon())
         )
         meta_close = _spy_meta_close(monkeypatch)
 
@@ -1273,17 +1273,17 @@ class TestOpenQueryServiceConcurrency:
         settings = Settings.load()
 
         # 预热：首次调用创建 catalog 并注册视图（写路径，spy 尚未生效）
-        service0, con0 = _wiring.open_query_service(settings, meta)
+        service0, con0 = wiring.open_query_service(settings, meta)
         assert service0.query("ds_ok").row_count == 5
         con0.close()
 
         def _no_write(path: Path, data_dir: str) -> duckdb.DuckDBPyConnection:
             raise AssertionError("write path entered despite complete views")
 
-        monkeypatch.setattr(_wiring, "_register_and_reopen", _no_write)
+        monkeypatch.setattr(wiring, "_register_and_reopen", _no_write)
         seen: list[set[str]] = []
         for _ in range(3):
-            service, con = _wiring.open_query_service(settings, meta)
+            service, con = wiring.open_query_service(settings, meta)
             seen.append(get_registered_view_names(con))
             assert service.query("ds_ok").row_count == 5
             con.close()
@@ -1291,7 +1291,7 @@ class TestOpenQueryServiceConcurrency:
         assert "ohlcv" in seen[0]
 
         # D07 §5：返回连接为 read_only（写 → 异常）
-        _, con = _wiring.open_query_service(settings, meta)
+        _, con = wiring.open_query_service(settings, meta)
         with pytest.raises(duckdb.Error):
             con.execute("CREATE TABLE t(x INT)")
         con.close()
@@ -1304,7 +1304,7 @@ class TestOpenQueryServiceConcurrency:
         meta: MetaStore,
     ) -> None:
         """有界重试语义：写打开遇锁冲突 → 指数退避后收敛（进程内注入）。"""
-        monkeypatch.setattr(_wiring, "_WRITE_OPEN_BACKOFF_S", 0.01)
+        monkeypatch.setattr(wiring, "_WRITE_OPEN_BACKOFF_S", 0.01)
         real_connect = duckdb.connect
         state = {"fails": 0}
 
@@ -1314,8 +1314,8 @@ class TestOpenQueryServiceConcurrency:
                 raise duckdb.IOException("Could not set lock on file")
             return real_connect(path, *args, **kwargs)
 
-        monkeypatch.setattr(_wiring.duckdb, "connect", flaky_connect)
-        _, con = _wiring.open_query_service(Settings.load(), meta)
+        monkeypatch.setattr(wiring.duckdb, "connect", flaky_connect)
+        _, con = wiring.open_query_service(Settings.load(), meta)
         con.close()
         assert state["fails"] == 2
         assert (cli_env["meta"] / "query.duckdb").exists()
@@ -1333,7 +1333,7 @@ class TestOpenQueryServiceConcurrency:
         打开抛出 "Could not set lock"（模拟并发进程刚抢到写锁），
         第三次成功。修复前该 IOException 直接冒泡为 CLI 退出码 1。
         """
-        monkeypatch.setattr(_wiring, "_WRITE_OPEN_BACKOFF_S", 0.01)
+        monkeypatch.setattr(wiring, "_WRITE_OPEN_BACKOFF_S", 0.01)
         real_connect = duckdb.connect
         state = {"read_only_locks": 0}
 
@@ -1343,8 +1343,8 @@ class TestOpenQueryServiceConcurrency:
                 raise duckdb.IOException("Could not set lock on file")
             return real_connect(path, *args, **kwargs)
 
-        monkeypatch.setattr(_wiring.duckdb, "connect", flaky_read_only)
-        _, con = _wiring.open_query_service(Settings.load(), meta)
+        monkeypatch.setattr(wiring.duckdb, "connect", flaky_read_only)
+        _, con = wiring.open_query_service(Settings.load(), meta)
         assert state["read_only_locks"] == 2
         assert con.execute("SELECT 1").fetchone() == (1,)
         con.close()
@@ -1357,7 +1357,7 @@ class TestOpenQueryServiceConcurrency:
         meta: MetaStore,
     ) -> None:
         """重试耗尽 → IOException 有界上抛（不死等、不静默）。"""
-        monkeypatch.setattr(_wiring, "_WRITE_OPEN_BACKOFF_S", 0.01)
+        monkeypatch.setattr(wiring, "_WRITE_OPEN_BACKOFF_S", 0.01)
         real_connect = duckdb.connect
 
         def always_locked(path: str, *args: Any, **kwargs: Any) -> Any:
@@ -1365,9 +1365,9 @@ class TestOpenQueryServiceConcurrency:
                 raise duckdb.IOException("Could not set lock on file")
             return real_connect(path, *args, **kwargs)
 
-        monkeypatch.setattr(_wiring.duckdb, "connect", always_locked)
+        monkeypatch.setattr(wiring.duckdb, "connect", always_locked)
         with pytest.raises(duckdb.IOException):
-            _wiring.open_query_service(Settings.load(), meta)
+            wiring.open_query_service(Settings.load(), meta)
 
     def test_missing_views_detects_late_type(
         self,
@@ -1380,7 +1380,7 @@ class TestOpenQueryServiceConcurrency:
         _seed_canonical_parquet(
             cli_env["data"], CanonicalType.OHLCV, _ready005_ohlcv_records()
         )
-        _, con1 = _wiring.open_query_service(settings, meta)
+        _, con1 = wiring.open_query_service(settings, meta)
         assert missing_views(con1, str(settings.data_dir)) == set()
 
         # 新增 NUMBER 数据（catalog 未重注册）→ 基础 + as-of 视图均检出
@@ -1394,7 +1394,7 @@ class TestOpenQueryServiceConcurrency:
         con1.close()
 
         # 重开 → 检测到缺失走写路径补注册 → 再探测为空集
-        _, con2 = _wiring.open_query_service(settings, meta)
+        _, con2 = wiring.open_query_service(settings, meta)
         assert missing_views(con2, str(settings.data_dir)) == set()
         assert {"number", "number_asof"} <= get_registered_view_names(con2)
         con2.close()
@@ -1418,7 +1418,7 @@ class TestOpenQueryServiceConcurrency:
     ) -> None:
         """GWT-1 态 2（视图已注册）：预热后两进程并发 query → 双 fast path。"""
         self._seed_queryable(cli_env, meta)
-        _, warm = _wiring.open_query_service(Settings.load(), meta)
+        _, warm = wiring.open_query_service(Settings.load(), meta)
         warm.close()
         procs = [self._spawn_query_subprocess(cli_env) for _ in range(2)]
         outs = [p.communicate(timeout=60) for p in procs]
@@ -1461,9 +1461,9 @@ class TestPipelineRunIsolation:
             return object()
 
         stub = _StubRunner()
-        monkeypatch.setattr(_wiring, "build_connector", _build_connector)
+        monkeypatch.setattr(wiring, "build_connector", _build_connector)
         monkeypatch.setattr(
-            _wiring, "build_runner", lambda s, m, c, sid, stack=None: stub
+            wiring, "build_runner", lambda s, m, c, sid, stack=None: stub
         )
 
         result = runner.invoke(app, ["pipeline", "run", "--all-due"])

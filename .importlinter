@@ -1,4 +1,6 @@
 # 依据 docs/design/09-testing-plan.md §2（冻结：D10 §0.2 不可决定项）
+# 审计 H-A2/M-A1（2026-11-27）：wiring 自 cli/_wiring 提升为顶层组合根；
+# report 包纳入 layers 合同（此前为监管盲区，曾出现 report → cli 反向依赖）。
 [importlinter]
 root_packages =
     chronoforge
@@ -8,7 +10,8 @@ root_packages =
 name = Layered dependency
 type = layers
 layers =
-    chronoforge.cli
+    chronoforge.cli | chronoforge.report
+    chronoforge.wiring
     chronoforge.pipeline
     chronoforge.features | chronoforge.research
     chronoforge.quality | chronoforge.registry | chronoforge.connectors | chronoforge.storage

@@ -8,8 +8,7 @@ import sqlite3
 
 import typer
 
-from chronoforge import ui
-from chronoforge.cli import _wiring
+from chronoforge import ui, wiring
 from chronoforge.config.settings import Settings
 from chronoforge.connectors.errors import ChronoForgeError
 from chronoforge.registry import add_dataset, set_dataset_enabled
@@ -49,7 +48,7 @@ def dataset_add(
     entity = entity_id or str(parsed_params.get("symbol") or dataset_id)
     try:
         settings = Settings.load()
-        meta = _wiring.open_meta(settings)
+        meta = wiring.open_meta(settings)
         add_dataset(
             meta,
             dataset_id=dataset_id,
@@ -83,7 +82,7 @@ def dataset_set_enabled(
     try:
         with contextlib.ExitStack() as stack:
             settings = Settings.load()
-            meta = _wiring.open_meta(settings)
+            meta = wiring.open_meta(settings)
             stack.callback(meta.close)
             updated = set_dataset_enabled(meta, dataset_id, enabled=enabled)
         if not updated:

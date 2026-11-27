@@ -13,8 +13,7 @@ from typing import Any
 
 import typer
 
-from chronoforge import ui
-from chronoforge.cli import _wiring
+from chronoforge import ui, wiring
 from chronoforge.config.settings import Settings
 from chronoforge.connectors.errors import ChronoForgeError
 from chronoforge.logging import bind_context, clear_context
@@ -68,7 +67,7 @@ def pipeline_run(
         with contextlib.ExitStack() as stack:
             settings = Settings.load()
             # R2-03③：startup_repair 收敛到写入口（run/replay），读命令免修复
-            meta = _wiring.open_meta(settings, repair=True)
+            meta = wiring.open_meta(settings, repair=True)
             stack.callback(meta.close)
             targets = (
                 [r["dataset_id"] for r in list_datasets(meta, enabled_only=True)]
@@ -78,12 +77,12 @@ def pipeline_run(
 
             jobs: list[AcquisitionJob] = []
             for ds in targets:
-                params = _wiring.load_dataset_params(meta, ds)
+                params = wiring.load_dataset_params(meta, ds)
                 jobs.append(
                     AcquisitionJob(
                         dataset_id=ds,
-                        start=_wiring.parse_dt(start),
-                        end=_wiring.parse_dt(end),
+                        start=wiring.parse_dt(start),
+                        end=wiring.parse_dt(end),
                         mode=mode,  # type: ignore[arg-type]
                         params=params,
                     )
@@ -135,12 +134,12 @@ def pipeline_run(
                     # SR-11：connector 仅在本迭代存活，迭代结束即 close，
                     # 避免 --all-due 时 N 个连接器同时存活。
                     with contextlib.ExitStack() as job_stack:
-                        connector = _wiring.build_connector(
+                        connector = wiring.build_connector(
                             source_id, settings, dict(job.params)
                         )
-                        _wiring.enter_closeable(job_stack, connector)
+                        wiring.enter_closeable(job_stack, connector)
                         # R2-07：runner 内部 RawStore 常驻句柄随迭代关闭
-                        runner = _wiring.build_runner(
+                        runner = wiring.build_runner(
                             settings, meta, connector, source_id, job_stack
                         )
                         bind_context(dataset=job.dataset_id)
@@ -193,7 +192,7 @@ def pipeline_replay(
         with contextlib.ExitStack() as stack:
             settings = Settings.load()
             # R2-03③：startup_repair 收敛到写入口（run/replay），读命令免修复
-            meta = _wiring.open_meta(settings, repair=True)
+            meta = wiring.open_meta(settings, repair=True)
             stack.callback(meta.close)
             row = get_dataset(meta, dataset)
             if row is None:
@@ -202,15 +201,15 @@ def pipeline_replay(
                     context={"dataset_id": dataset},
                 )
             source_id = str(row["source_id"])
-            params = _wiring.load_dataset_params(meta, dataset)
-            connector = _wiring.build_connector(source_id, settings, params)
-            _wiring.enter_closeable(stack, connector)
+            params = wiring.load_dataset_params(meta, dataset)
+            connector = wiring.build_connector(source_id, settings, params)
+            wiring.enter_closeable(stack, connector)
 
             from chronoforge.pipeline.replay import replay as replay_service
 
             # R2-07：replay 直建的 RawStore 同样注册进 ExitStack
             raw_store = RawStore(str(settings.data_dir))
-            _wiring.enter_closeable(stack, raw_store)
+            wiring.enter_closeable(stack, raw_store)
             result = replay_service(
                 layer,  # type: ignore[arg-type]
                 dataset,
@@ -247,7 +246,7 @@ def pipeline_circuit_reset(
     try:
         with contextlib.ExitStack() as stack:
             settings = Settings.load()
-            meta = _wiring.open_meta(settings)
+            meta = wiring.open_meta(settings)
             stack.callback(meta.close)
             row = get_dataset(meta, dataset)
             if row is None:
@@ -281,11 +280,11 @@ def pipeline_status(
     try:
         with contextlib.ExitStack() as stack:
             settings = Settings.load()
-            meta = _wiring.open_meta(settings)
+            meta = wiring.open_meta(settings)
             stack.callback(meta.close)
-            rows: list[dict[str, Any]] = _wiring.list_runs(meta, dataset, last)
+            rows: list[dict[str, Any]] = wiring.list_runs(meta, dataset, last)
             if as_json:
-                typer.echo(json.dumps(_wiring.to_jsonable(rows), ensure_ascii=False))
+                typer.echo(json.dumps(wiring.to_jsonable(rows), ensure_ascii=False))
                 return
             if not rows:
                 ui.print_hint("(no runs)")

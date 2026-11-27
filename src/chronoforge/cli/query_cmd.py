@@ -11,8 +11,7 @@ import sys
 
 import typer
 
-from chronoforge import ui
-from chronoforge.cli import _wiring
+from chronoforge import ui, wiring
 from chronoforge.config.settings import Settings
 from chronoforge.connectors.errors import ChronoForgeError
 
@@ -52,16 +51,16 @@ def query(
         # 审计 SR-11：meta / DuckDB 连接一并纳入 ExitStack（LIFO：先 con 后 meta）
         with contextlib.ExitStack() as stack:
             settings = Settings.load()
-            meta = _wiring.open_meta(settings)
+            meta = wiring.open_meta(settings)
             stack.callback(meta.close)
-            service, con = _wiring.open_query_service(settings, meta)
+            service, con = wiring.open_query_service(settings, meta)
             stack.callback(con.close)
             result = service.query(
                 dataset,
                 columns=cols,
-                start=_wiring.parse_dt(start),
-                end=_wiring.parse_dt(end),
-                asof=_wiring.parse_dt(asof),
+                start=wiring.parse_dt(start),
+                end=wiring.parse_dt(end),
+                asof=wiring.parse_dt(asof),
                 filters=parsed_filters,
                 limit=limit,
             )
@@ -81,7 +80,7 @@ def query(
                     "row_count": result.row_count,
                     "elapsed_ms": result.elapsed_ms,
                     "truncated": result.truncated,
-                    "rows": _wiring.to_jsonable(result.frame.to_dicts()),
+                    "rows": wiring.to_jsonable(result.frame.to_dicts()),
                 }
                 typer.echo(json.dumps(payload, ensure_ascii=False))
             elif as_csv:

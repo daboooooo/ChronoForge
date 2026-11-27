@@ -12,8 +12,7 @@ import json
 
 import typer
 
-from chronoforge import ui
-from chronoforge.cli import _wiring
+from chronoforge import ui, wiring
 from chronoforge.config.settings import Settings
 from chronoforge.connectors.errors import ChronoForgeError
 
@@ -29,11 +28,11 @@ def quality_report(
     try:
         with contextlib.ExitStack() as stack:
             settings = Settings.load()
-            meta = _wiring.open_meta(settings)
+            meta = wiring.open_meta(settings)
             stack.callback(meta.close)  # 审计 SR-11：资源统一管理
-            rows = _wiring.list_quality_flags(meta, dataset)
+            rows = wiring.list_quality_flags(meta, dataset)
             if as_json:
-                typer.echo(json.dumps(_wiring.to_jsonable(rows), ensure_ascii=False))
+                typer.echo(json.dumps(wiring.to_jsonable(rows), ensure_ascii=False))
                 return
             if not rows:
                 ui.print_hint("(no findings)")

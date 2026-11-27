@@ -1,4 +1,4 @@
-"""CLI 组合根（架构 02 规则 3：cli 层零业务逻辑）。
+"""项目组合根（架构 02 规则 3：cli 等上层仅做编排，零业务逻辑）。
 
 职责边界：仅做「构造 service 依赖 + 只读渲染投影」，不含任何业务规则：
 - wire_*：Settings → MetaStore/RawStore/CanonicalStore/connector/PipelineRunner
@@ -9,6 +9,9 @@
 - build_connector：source_id → connector 工厂（fred 缺 key → ConfigError，TC-X-002）
 
 业务规则一律在 pipeline/research/quality/registry 各 service 内。
+审计 H-A2/M-A1（2026-11-27）：自 cli/_wiring 提升为顶层公共模块 `wiring`——
+report 包、scripts、visualization 均以其为依赖注入入口，避免上层反向依赖
+cli 层；import-linter layers 合同同步更新。
 """
 
 from __future__ import annotations

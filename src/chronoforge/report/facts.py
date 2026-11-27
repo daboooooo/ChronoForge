@@ -15,7 +15,6 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
-from chronoforge.cli._wiring import open_meta
 from chronoforge.config.settings import Settings
 from chronoforge.quality.calendar import (
     is_early_close,
@@ -36,6 +35,7 @@ from chronoforge.report.regime import compute_regime
 from chronoforge.report.rules import backtest_rules
 from chronoforge.report.tax_calendar import tax_period_dates
 from chronoforge.report.tga_sections import build_tga_facts
+from chronoforge.wiring import open_meta
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 EXPORT_DATA_PATH = PROJECT_ROOT / "visualization" / "export_data.py"

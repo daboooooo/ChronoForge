@@ -22,9 +22,9 @@ from typing import Any
 
 import polars as pl
 
-from chronoforge.cli._wiring import open_meta, open_query_service
 from chronoforge.config.settings import Settings
 from chronoforge.report.metrics import value_at_or_before
+from chronoforge.wiring import open_meta, open_query_service
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS_DIR = PROJECT_ROOT / "scripts"

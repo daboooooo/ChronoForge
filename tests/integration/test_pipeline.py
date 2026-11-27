@@ -1201,7 +1201,7 @@ def test_sr06_finish_run_writes_back_dataset_status(tmp_stores, monkeypatch) -> 
 
 
 def _harness_mem(tmp_stores, monkeypatch, name: str, *, pad_bytes: int):
-    """内存断言专用环境：ctx_factory 不保留 ctx 引用（同生产 _wiring 组合根）。
+    """内存断言专用环境：ctx_factory 不保留 ctx 引用（同生产 wiring 组合根）。
 
     _harness 的 ctxs 列表会保留每个窗口 ctx（其 _batches/_raw_refs 持有
     payload），干扰峰值测量；生产 build_runner 的工厂无保留，此处同构。
@@ -1441,7 +1441,7 @@ def test_ready001_peak_memory_bounded_by_window(tmp_stores, monkeypatch) -> None
     每 batch 附 200KB pad：1 窗口（2 天 = 3 chunk）vs 6 窗口（12 天 = 13
     chunk）——全量缓冲实现下峰值 ≈ 总 chunk 数 × batch 大小（≈4×），分窗口
     后单 run 内存 O(窗口)，两峰值应同量级（< 2.5×）。ctx 工厂不保留引用
-    （同生产 _wiring.build_runner），排除测试自身保留的干扰。
+    （同生产 wiring.build_runner），排除测试自身保留的干扰。
     """
     pad = 200_000
 

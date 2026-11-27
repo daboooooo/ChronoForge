@@ -13,8 +13,7 @@ from typing import Any
 
 import typer
 
-from chronoforge import ui
-from chronoforge.cli import _wiring
+from chronoforge import ui, wiring
 from chronoforge.config.settings import Settings
 from chronoforge.connectors.errors import ChronoForgeError
 from chronoforge.research.snapshot import get_snapshot, snapshot_reproduce
@@ -31,13 +30,13 @@ def research_reproduce(
         # 审计 SR-11：meta / DuckDB 连接一并纳入 ExitStack（LIFO：先 con 后 meta）
         with contextlib.ExitStack() as stack:
             settings = Settings.load()
-            meta = _wiring.open_meta(settings)
+            meta = wiring.open_meta(settings)
             stack.callback(meta.close)
             record = get_snapshot(meta, snapshot)
             if record is None:
                 raise ValueError(f"Snapshot not found: {snapshot}")
 
-            service, con = _wiring.open_query_service(settings, meta)
+            service, con = wiring.open_query_service(settings, meta)
             stack.callback(con.close)
             result = snapshot_reproduce(snapshot, meta, service, _query_func(record.params))
 
@@ -48,7 +47,7 @@ def research_reproduce(
                         "hash_match": result.hash_match,
                         "original_hash": result.original_hash,
                         "new_hash": result.new_hash,
-                        "version_changes": _wiring.to_jsonable(result.version_changes),
+                        "version_changes": wiring.to_jsonable(result.version_changes),
                     },
                     ensure_ascii=False,
                 )
