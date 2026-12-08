@@ -1246,3 +1246,68 @@ class TestEmptyPartitionUpsert:
         stats = store.upsert([new_rec], CanonicalType.OHLCV, "BTC")
         assert stats.inserted == 1
         assert _read_parquet_rows(part) == 1
+
+
+# ── 并发 upsert（并行 backfill 前置：方案 A 阶段 2）──────────────────
+
+
+class TestConcurrentUpsert:
+    """并行 run 下多个 CanonicalStoreImpl 实例写同一分区。
+
+    背景：backfill 线程池中每个 dataset 独立构造 CanonicalStoreImpl
+    （ctx_factory），同 entity 同 canonical type 的多个 dataset（如
+    CCXT:BTCUSDT:...:1d 与 :4h）共享同一 year/month 分区目录。
+    merge-rewrite 为「读旧 → 合并 → rename-swap」非 append 语义，
+    并发写互相覆盖会丢更新 —— 必须进程级写锁串行化。
+    """
+
+    def test_parallel_upserts_same_partition_no_lost_records(self, tmp_stores) -> None:
+        """Given 两线程各自实例并发多轮 upsert 同一 (type, entity, year, month) 分区
+        Then 全部记录落盘、无异常（进程级写锁串行化 merge-rewrite）
+
+        说明：无锁时的丢更新/OSError(ENOTEMPTY) 交错已在开发期用
+        读旧分区延迟注入确定性复现（修复前失败）；加锁后关键区串行，
+        人为交错注入不可达，故本测试以真实多轮并发竞争验证收敛正确。
+        """
+        import threading
+
+        data_dir = str(tmp_stores.data_dir)
+        base = datetime(2026, 1, 1, tzinfo=UTC).replace(tzinfo=None)
+        rounds, per_round = 5, 20
+
+        store_a = CanonicalStoreImpl(data_dir)
+        store_b = CanonicalStoreImpl(data_dir)
+        errors: list[Exception] = []
+
+        def _upsert(
+            store: CanonicalStoreImpl, prefix: str, minute_offset: int
+        ) -> None:
+            try:
+                for r in range(rounds):
+                    records = [
+                        _make_ohlcv_record(
+                            event_time=(
+                                base + timedelta(hours=minute_offset, minutes=r * 100 + i)
+                            ),
+                            raw_record_id=f"{prefix}:{r}:{i}",
+                        )
+                        for i in range(per_round)
+                    ]
+                    store.upsert(records, CanonicalType.OHLCV, "CCXT:BTCUSDT:USDT")
+            except Exception as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        t1 = threading.Thread(target=_upsert, args=(store_a, "a", 0))
+        t2 = threading.Thread(target=_upsert, args=(store_b, "b", 12))
+        t1.start()
+        t2.start()
+        t1.join(timeout=120)
+        t2.join(timeout=120)
+
+        assert errors == []
+        # 递归统计 entity 下全部 parquet 行数
+        entity_dir = tmp_stores.data_dir / "canonical" / "OHLCV"
+        total = 0
+        for f in entity_dir.rglob("part-*.parquet"):
+            total += pq.read_table(str(f)).num_rows
+        assert total == rounds * per_round * 2

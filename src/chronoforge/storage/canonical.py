@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import shutil
+import threading
 import time
 import uuid
 from collections import defaultdict
@@ -42,6 +43,16 @@ from chronoforge.storage.base import (
 from chronoforge.timeutil import to_epoch_microseconds
 
 logger = structlog.get_logger()
+
+# 进程级 canonical 写锁（方案 A 阶段 2，docs/review/2026-12-08-download-
+# performance-analysis.md）：merge-rewrite 为「读旧 → 合并 → rename-swap」
+# 非 append 语义。并行 backfill 中每个 dataset 独立构造 CanonicalStoreImpl
+# 实例（ctx_factory），同 entity 同 type 的多个 dataset（如 1d 与 4h）共享
+# 同一 year/month 分区目录——实例级锁不覆盖跨实例并发，必须进程级串行化。
+# 实测并发写同一分区除互相覆盖丢更新外，还会在 rename-swap 交错时抛
+# OSError(ENOTEMPTY)。写路径仅占全链路 ~1.4%（canonical p50=16ms），全局
+# 串行对吞吐无感。
+_CANONICAL_WRITE_LOCK = threading.Lock()
 
 
 class _PartitionResult(TypedDict):
@@ -924,51 +935,54 @@ class CanonicalStoreImpl:
         nk_cols = natural_key(canonical_type)
         is_revision = canonical_type in REVISION_TYPES
 
-        # 步骤 1：按 (year, month) 分组
-        # 审计 M-5：每条记录必须落入某个分区——声明时间字段缺失/解析失败时
-        # 回退 ingest_timestamp（含告警），不可回退则熔断，禁止静默丢弃
-        partition_groups: dict[tuple[str, str], list[dict[str, object]]] = defaultdict(list)
-        for rec in input_records:
-            key = self._extract_partition_key(rec, canonical_type)
-            if key is None:
-                key = self._fallback_partition_key(rec, canonical_type)
-            partition_groups[key].append(rec)
+        # 进程级写锁：读旧→合并→rename-swap 全程串行（含 _last_revision_seq
+        # 实例游标的推进），保证跨实例并发不丢分区、不交错 rename
+        with _CANONICAL_WRITE_LOCK:
+            # 步骤 1：按 (year, month) 分组
+            # 审计 M-5：每条记录必须落入某个分区——声明时间字段缺失/解析失败时
+            # 回退 ingest_timestamp（含告警），不可回退则熔断，禁止静默丢弃
+            partition_groups: dict[tuple[str, str], list[dict[str, object]]] = defaultdict(list)
+            for rec in input_records:
+                key = self._extract_partition_key(rec, canonical_type)
+                if key is None:
+                    key = self._fallback_partition_key(rec, canonical_type)
+                partition_groups[key].append(rec)
 
-        inserted = 0
-        updated = 0
-        rewritten_partitions = 0
-        drifted = 0
-        all_findings: list[DriftFinding] = []
+            inserted = 0
+            updated = 0
+            rewritten_partitions = 0
+            drifted = 0
+            all_findings: list[DriftFinding] = []
 
-        # 步骤 2：处理每个分区
-        for (year, month), partition_records in partition_groups.items():
-            part_path = self._partition_path(
-                canonical_type, entity_id, year, month
+            # 步骤 2：处理每个分区
+            for (year, month), partition_records in partition_groups.items():
+                part_path = self._partition_path(
+                    canonical_type, entity_id, year, month
+                )
+
+                stats = self._process_partition(
+                    part_path,
+                    partition_records,
+                    nk_cols,
+                    is_revision,
+                    canonical_type,
+                    entity_id,
+                )
+                inserted += stats["inserted"]
+                updated += stats["updated"]
+                rewritten_partitions += stats["rewritten"]
+                drifted += stats["drifted"]
+                all_findings.extend(stats["findings"])
+
+            return UpsertStats(
+                inserted=inserted,
+                updated=updated,
+                rewritten_partitions=rewritten_partitions,
+                total_records=len(input_records),
+                drifted=drifted,
+                # 审计 H-3：findings 随 stats 返回，由调用方落盘（meta.add_quality_flags）
+                drift_findings=tuple(all_findings),
             )
-
-            stats = self._process_partition(
-                part_path,
-                partition_records,
-                nk_cols,
-                is_revision,
-                canonical_type,
-                entity_id,
-            )
-            inserted += stats["inserted"]
-            updated += stats["updated"]
-            rewritten_partitions += stats["rewritten"]
-            drifted += stats["drifted"]
-            all_findings.extend(stats["findings"])
-
-        return UpsertStats(
-            inserted=inserted,
-            updated=updated,
-            rewritten_partitions=rewritten_partitions,
-            total_records=len(input_records),
-            drifted=drifted,
-            # 审计 H-3：findings 随 stats 返回，由调用方落盘（meta.add_quality_flags）
-            drift_findings=tuple(all_findings),
-        )
 
     # ── 分区处理 ────────────────────────────────────────────────────
 
