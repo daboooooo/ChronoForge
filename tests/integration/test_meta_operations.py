@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -1223,3 +1224,140 @@ class TestResolveQualityFlags:
                 "WHERE dataset_id = 'other_dataset'"
             ).fetchone()
             assert row[0] == 0
+
+
+# ── Multi-thread concurrency（并行 backfill 前置：方案 A 阶段 1）────
+
+
+class TestThreadConcurrency:
+    """单 MetaStore 实例跨线程使用（并行 backfill 的真实访问模式）。
+
+    背景：docs/review/2026-12-08-download-performance-analysis.md §4.2——
+    backfill 线程池共享同一 MetaStore，worker 线程执行
+    try_lock/mark_run_running/save_checkpoint/finish_run 与 QualityStage 的
+    meta.connection 只读查询。要求：每线程独立 SQLite 连接（WAL +
+    busy_timeout）保证跨线程可用且写竞争有界等待。
+    """
+
+    def test_concurrent_run_lifecycle_shared_store(self, tmp_stores) -> None:
+        """Given 4 线程共享同一 MetaStore 各自执行完整 run 生命周期
+        Then 全部终态 SUCCESS 且 checkpoint 正确、无异常"""
+        meta_dir = str(tmp_stores.meta_dir)
+        n_threads, n_rounds = 4, 10
+
+        store = MetaStore(meta_dir)
+        store.migrate()
+        for i in range(n_threads):
+            _setup_source_and_dataset(store, "test_source", f"ds_{i}")
+
+        errors: list[Exception] = []
+        barrier = threading.Barrier(n_threads)
+
+        def _worker(idx: int) -> None:
+            try:
+                barrier.wait(timeout=10)
+                for r in range(n_rounds):
+                    dataset_id = f"ds_{idx}"
+                    lock = store.try_lock_dataset(dataset_id, source_id="test_source")
+                    store.mark_run_running(lock.run_id)
+                    cursor = f"{idx}:{r}"
+                    store.save_checkpoint("test_source", dataset_id, cursor)
+                    store.finish_run(
+                        lock.run_id,
+                        "SUCCESS",
+                        source_id="test_source",
+                        output_count=1,
+                        checkpoint_after=cursor,
+                    )
+            except Exception as exc:  # noqa: BLE001 — 汇聚任何线程失败
+                errors.append(exc)
+
+        threads = [
+            threading.Thread(target=_worker, args=(i,)) for i in range(n_threads)
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=60)
+        store.close()
+
+        assert errors == []
+        with MetaStore(meta_dir) as verify:
+            rows = verify.connection.execute(
+                "SELECT COUNT(*), SUM(status = 'SUCCESS') FROM run_log "
+                "WHERE source_id = 'test_source'"
+            ).fetchone()
+            assert rows[0] == n_threads * n_rounds
+            assert rows[1] == n_threads * n_rounds
+            cps = verify.connection.execute(
+                "SELECT dataset_id, last_cursor FROM checkpoints "
+                "WHERE source_id = 'test_source' ORDER BY dataset_id"
+            ).fetchall()
+            # 每 dataset 的 cursor 为该线程最后一轮的值
+            by_ds = {r[0]: r[1] for r in cps}
+            for i in range(n_threads):
+                assert by_ds[f"ds_{i}"] == f"{i}:{n_rounds - 1}"
+
+    def test_concurrent_try_lock_same_dataset_single_winner(self, tmp_stores) -> None:
+        """Given 4 线程并发 try_lock 同一 dataset Then 恰有 1 个成功，
+        其余抛 dataset locked；胜者 finish 后锁可重新获取"""
+        meta_dir = str(tmp_stores.meta_dir)
+        n_threads = 4
+
+        store = MetaStore(meta_dir)
+        store.migrate()
+        _setup_source_and_dataset(store, "test_source", "contested")
+
+        barrier = threading.Barrier(n_threads)
+        winners: list[str] = []
+        losers: list[StorageError] = []
+
+        def _worker() -> None:
+            barrier.wait(timeout=10)
+            try:
+                lock = store.try_lock_dataset("contested", source_id="test_source")
+                winners.append(lock.run_id)
+            except StorageError as exc:
+                losers.append(exc)
+
+        threads = [threading.Thread(target=_worker) for _ in range(n_threads)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=30)
+
+        assert len(winners) == 1
+        assert len(losers) == n_threads - 1
+        for exc in losers:
+            assert "dataset locked" in str(exc).lower()
+
+        # 胜者结束后锁释放，可再次获取
+        store.finish_run(winners[0], "SUCCESS")
+        again = store.try_lock_dataset("contested", source_id="test_source")
+        assert again.run_id
+        store.finish_run(again.run_id, "SUCCESS")
+        store.close()
+
+    def test_connection_usable_from_worker_thread(self, tmp_stores) -> None:
+        """Given 主线程创建 MetaStore Then worker 线程可直接使用
+        connection 属性做只读查询（QualityStage._build_gap_context 模式）"""
+        meta_dir = str(tmp_stores.meta_dir)
+
+        store = MetaStore(meta_dir)
+        store.migrate()
+        _setup_source_and_dataset(store, "test_source", "gap_ctx_ds")
+
+        result: dict[str, object] = {}
+
+        def _reader() -> None:
+            row = store.connection.execute(
+                "SELECT dataset_id FROM dataset_registry WHERE dataset_id = ?",
+                ("gap_ctx_ds",),
+            ).fetchone()
+            result["row"] = row[0] if row else None
+
+        t = threading.Thread(target=_reader)
+        t.start()
+        t.join(timeout=10)
+        assert result["row"] == "gap_ctx_ds"
+        store.close()

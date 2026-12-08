@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -65,7 +66,16 @@ _DATASET_STATUSES = frozenset(
 
 
 class MetaStore:
-    """SQLite 元数据库封装。"""
+    """SQLite 元数据库封装。
+
+    线程模型（并行 backfill 前置，docs/review/2026-12-08-download-
+    performance-analysis.md §4.2 #1）：每线程一条独立连接（thread-local），
+    各线程事务互不交叉；WAL 模式下读不阻塞写，多线程写竞争由
+    busy_timeout 有界等待收敛。所有连接注册于 _conns，close() 统一回收
+    （含线程池 worker 线程的连接）。check_same_thread=False 仅用于允许
+    主线程 close() 回收 worker 连接，正常访问路径经 thread-local 天然
+    单线程使用。
+    """
 
     def __init__(self, meta_dir: str) -> None:
         """初始化 MetaStore。
@@ -83,17 +93,39 @@ class MetaStore:
             raise StorageError(f"Failed to create meta directory {meta_dir}: {e}") from e
 
         self._db_path = str(meta_path / "chronoforge.db")
-        self._conn: sqlite3.Connection | None = None
+        self._local = threading.local()
+        # 全部活跃连接（key=线程 ident）：close() 统一回收
+        self._conns: dict[int, sqlite3.Connection] = {}
+        self._registry_lock = threading.Lock()
+        self._closed = False
 
         self._connect()
 
+    @property
+    def _conn(self) -> sqlite3.Connection | None:
+        """当前线程的连接；无连接且未关闭时惰性建立（worker 线程入口）。"""
+        conn = getattr(self._local, "conn", None)
+        if conn is None and not self._closed:
+            self._connect()
+            conn = self._local.conn
+        return conn
+
+    @_conn.setter
+    def _conn(self, value: sqlite3.Connection | None) -> None:
+        self._local.conn = value
+
     def _connect(self) -> None:
-        """建立 SQLite 连接，配置 WAL 模式和 foreign_keys。"""
+        """为当前线程建立连接，配置 WAL / foreign_keys / busy_timeout。"""
         try:
-            self._conn = sqlite3.connect(self._db_path)
-            self._conn.execute("PRAGMA journal_mode=WAL")
-            self._conn.execute("PRAGMA foreign_keys=ON")
-            self._conn.execute("BEGIN")
+            conn = sqlite3.connect(self._db_path, check_same_thread=False)
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA foreign_keys=ON")
+            # 多线程各自连接 + WAL 单写者：写锁冲突时有界等待而非立即 BUSY
+            conn.execute("PRAGMA busy_timeout=5000")
+            conn.execute("BEGIN")
+            self._conn = conn
+            with self._registry_lock:
+                self._conns[threading.get_ident()] = conn
         except sqlite3.Error as e:
             raise StorageError(f"Failed to connect to SQLite database: {e}") from e
 
@@ -156,14 +188,17 @@ class MetaStore:
             raise StorageError("schema_versions table does not exist")
 
     def close(self) -> None:
-        """关闭连接。"""
-        if self._conn is not None:
+        """关闭全部线程的连接（含线程池 worker 线程）。"""
+        self._closed = True
+        self._local.conn = None
+        with self._registry_lock:
+            conns = list(self._conns.values())
+            self._conns.clear()
+        for conn in conns:
             try:
-                self._conn.close()
+                conn.close()
             except sqlite3.Error:
                 pass
-            finally:
-                self._conn = None
 
     @property
     def connection(self) -> sqlite3.Connection:
@@ -201,11 +236,14 @@ class MetaStore:
 
     def _reconnect(self) -> None:
         """Reconnect for fresh transaction (after commit outside context)."""
-        if self._conn is not None:
+        old = getattr(self._local, "conn", None)
+        if old is not None:
             try:
-                self._conn.close()
+                old.close()
             except sqlite3.Error:
                 pass
+            with self._registry_lock:
+                self._conns.pop(threading.get_ident(), None)
         self._connect()
 
     def try_lock_dataset(self, dataset_id: str, *, source_id: str = "") -> RunRow:
