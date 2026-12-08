@@ -65,8 +65,10 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -162,14 +164,24 @@ def _fmt_duration(seconds: float) -> str:
 
 
 def _progress_printer(
-    idx: int, total: int, dataset_id: str
+    idx: int,
+    total: int,
+    dataset_id: str,
+    *,
+    multi: bool = False,
+    lock: threading.Lock | None = None,
 ) -> tuple[Callable[[int, int, Any], None], dict[str, Any]]:
-    """构造单 dataset 的 \\r 单行进度回调（run_windowed 每窗口回调一次）。
+    """构造单 dataset 的进度回调（run_windowed 每窗口回调一次）。
+
+    multi=False（串行默认）：\\r 单行原地刷新，行为与历史版本一致；
+    multi=True（并行）：整行输出（带换行），经 lock 串行化避免多
+    dataset 进度交错破坏行完整性。
 
     返回 (回调, state)；state["printed"] 标记是否实际打印过（全 COVERED
     的 dataset 不会触发回调，调用方据此决定是否补换行）。
     """
     state: dict[str, Any] = {"t0": time.perf_counter(), "out": 0, "err": 0, "printed": False}
+    print_lock = lock or threading.Lock()
 
     def _cb(done: int, est: int, row: Any) -> None:
         state["out"] += int(row.output_count)
@@ -182,13 +194,17 @@ def _progress_printer(
             if est > done > 0
             else ""
         )
-        print(
-            f"\r[{idx}/{total}] {dataset_id}"
+        line = (
+            f"[{idx}/{total}] {dataset_id}"
             f" 窗口 {done}/{est} {pct}%"
             f" 已用 {_fmt_duration(elapsed)}{eta}"
-            f" 输出 {state['out']} 错 {state['err']}  ",
-            end="", flush=True,
+            f" 输出 {state['out']} 错 {state['err']}"
         )
+        with print_lock:
+            if multi:
+                print(line, flush=True)
+            else:
+                print(f"\r{line}  ", end="", flush=True)
 
     return _cb, state
 
@@ -514,6 +530,65 @@ def print_report(
     return 1 if failed_records else 0
 
 
+def _cancelled_record(ds: dict[str, Any], detail: str) -> dict[str, Any]:
+    """构造 CANCELLED 占位记录（并行中断路径：未启动的 dataset）。"""
+    return {
+        "dataset_id": ds["dataset_id"], "source_id": ds["source_id"],
+        "status": "CANCELLED", "windows_total": 0, "windows_ok": 0,
+        "output_count": 0, "error_count": 0, "elapsed": 0.0,
+        "detail": detail, "runs": [],
+    }
+
+
+def _run_pool_and_collect(
+    datasets: list[dict[str, Any]],
+    run_one: Callable[[int, dict[str, Any]], dict[str, Any]],
+    max_workers: int,
+) -> list[dict[str, Any]]:
+    """并行执行 dataset 回填并按提交顺序收集记录（方案 A 阶段 4）。
+
+    正确性前提（方案 A 阶段 1–3）：MetaStore 线程本地连接、canonical
+    进程级写锁、source 级共享限流器——同源聚合请求速率受令牌桶硬性约束。
+
+    Ctrl+C 语义（与串行版对齐）：
+    - 未启动的 future 全部 cancel，记 CANCELLED 占位（退出码仍为 1）；
+    - 在途 dataset 等待其跑完当前 run（run_windowed 每窗口落盘 +
+      checkpoint 续传，已完成窗口不丢），取真实结果；
+    - run_one 自身的 KeyboardInterrupt（串行路径 Ctrl+C 落点）由其内部
+      处理为 CANCELLED 记录，不经此路径。
+    """
+    total = len(datasets)
+    results: list[dict[str, Any] | None] = [None] * total
+    interrupted = False
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        fut_by_idx: dict[Future, int] = {
+            executor.submit(run_one, idx, ds): idx
+            for idx, ds in enumerate(datasets, 1)
+        }
+        try:
+            for fut in as_completed(fut_by_idx):
+                results[fut_by_idx[fut] - 1] = fut.result()
+        except KeyboardInterrupt:
+            interrupted = True
+            print(
+                "\n已中断（Ctrl+C）：取消未启动 dataset，等待在途 dataset 完成...",
+                file=sys.stderr,
+            )
+            for fut in fut_by_idx:
+                fut.cancel()
+    # executor __exit__（wait=True）已保证在途任务结束，这里补收真实结果
+    if interrupted:
+        for fut, idx in fut_by_idx.items():
+            if results[idx - 1] is None:
+                if fut.cancelled():
+                    results[idx - 1] = _cancelled_record(
+                        datasets[idx - 1], "未启动（用户中断，重跑可续传）"
+                    )
+                elif fut.done():
+                    results[idx - 1] = fut.result()
+    return [r for r in results if r is not None]
+
+
 def run_backfill(args: argparse.Namespace) -> int:
     """执行回填主流程，返回退出码。"""
     setup_logging("INFO" if args.verbose else "WARNING")
@@ -572,29 +647,44 @@ def run_backfill(args: argparse.Namespace) -> int:
             print(f"已重置 {len(datasets)} 个 dataset 的熔断器")
 
         total = len(datasets)
-        for idx, ds in enumerate(datasets, 1):
-            print(
-                f"\n[{idx}/{total}] 回填: {ds['dataset_id']}"
-                f" ({start.strftime('%Y-%m-%d')} ~ {end.strftime('%Y-%m-%d')})"
+        workers = max(1, min(int(settings.backfill_max_workers), total))
+        if workers > 1:
+            print(f"并行 worker 数: {workers}")
+        print_lock = threading.Lock()
+        stop_event = threading.Event()
+
+        def _run_one(idx: int, ds: dict[str, Any]) -> dict[str, Any]:
+            """单 dataset 回填 + 结果记录（串行/并行共用）。
+
+            KeyboardInterrupt 记 CANCELLED 并置 stop_event（串行模式
+            据此终止循环，与历史行为一致）；已完成窗口数据均落盘，
+            checkpoint 支持重跑续传。
+            """
+            with print_lock:
+                print(
+                    f"\n[{idx}/{total}] 回填: {ds['dataset_id']}"
+                    f" ({start.strftime('%Y-%m-%d')} ~ {end.strftime('%Y-%m-%d')})"
+                )
+            progress_cb, pstate = _progress_printer(
+                idx, total, ds["dataset_id"], multi=workers > 1, lock=print_lock
             )
-            progress_cb, pstate = _progress_printer(idx, total, ds["dataset_id"])
+            interrupted = False
             try:
                 record = backfill_one(
                     meta, settings, ds, start, end, args.window_seconds,
                     progress=progress_cb,
                 )
             except KeyboardInterrupt:
-                # run_windowed 已把当前窗口记 CANCELLED 并释放锁；已完成
-                # 窗口数据均落盘，checkpoint 支持重跑续传
+                interrupted = True
+                stop_event.set()
                 record = {
                     "dataset_id": ds["dataset_id"], "source_id": ds["source_id"],
                     "status": "CANCELLED", "windows_total": 0, "windows_ok": 0,
                     "output_count": 0, "error_count": 0, "elapsed": 0.0,
                     "detail": "用户中断（已完成窗口已落盘，重跑可续传）", "runs": [],
                 }
-                print("\n  已中断（Ctrl+C）", file=sys.stderr)
-                records.append(record)
-                break
+                with print_lock:
+                    print("\n  已中断（Ctrl+C）", file=sys.stderr)
             except Exception as e:
                 record = {
                     "dataset_id": ds["dataset_id"], "source_id": ds["source_id"],
@@ -602,16 +692,29 @@ def run_backfill(args: argparse.Namespace) -> int:
                     "output_count": 0, "error_count": 0, "elapsed": 0.0,
                     "detail": str(e), "runs": [],
                 }
-                print(f"  回填失败: {e}", file=sys.stderr)
+                with print_lock:
+                    print(f"  回填失败: {e}", file=sys.stderr)
             finally:
                 if pstate["printed"]:
-                    print()  # 结束 \r 进度行
-            records.append(record)
-            print(
-                f"  -> {record['status']}"
-                f" 窗口 {record['windows_ok']}/{record['windows_total']}"
-                f" 输出 {record['output_count']} 耗时 {record['elapsed']:.1f}s"
-            )
+                    with print_lock:
+                        print()  # 结束进度行
+            if not interrupted:
+                with print_lock:
+                    print(
+                        f"  -> {record['status']}"
+                        f" 窗口 {record['windows_ok']}/{record['windows_total']}"
+                        f" 输出 {record['output_count']} 耗时 {record['elapsed']:.1f}s"
+                    )
+            return record
+
+        if workers == 1:
+            # 串行路径：与历史版本行为逐行等价
+            for idx, ds in enumerate(datasets, 1):
+                records.append(_run_one(idx, ds))
+                if stop_event.is_set():
+                    break
+        else:
+            records.extend(_run_pool_and_collect(datasets, _run_one, workers))
     finally:
         meta.close()
 

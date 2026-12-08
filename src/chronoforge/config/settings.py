@@ -122,6 +122,16 @@ class Settings(BaseModel):
             "各交易所单请求上限）"
         ),
     )
+    backfill_max_workers: int = Field(
+        default=1,
+        ge=1,
+        description=(
+            "backfill dataset 级并行 worker 数（1 = 串行，行为与历史版本"
+            "完全一致；>1 要求方案 A 阶段 1–3 的线程安全前置已就绪："
+            "MetaStore 线程本地连接 / canonical 进程级写锁 / source 级共享"
+            "限流器）。同源聚合请求速率由共享限流器压在契约值内。"
+        ),
+    )
     version: str = Field(
         default="0.1.0",
         description="ChronoForge 版本",
@@ -409,6 +419,7 @@ def _read_env_fields(cls_model: type[BaseModel]) -> dict[str, Any]:
         "normalize_drop_min_units": "CHRONOFORGE_NORMALIZE_DROP_MIN_UNITS",
         "query_max_rows": "CHRONOFORGE_QUERY_MAX_ROWS",
         "ohlcv_chunk_bars": "CHRONOFORGE_OHLCV_CHUNK_BARS",
+        "backfill_max_workers": "CHRONOFORGE_BACKFILL_WORKERS",
         "version": "CHRONOFORGE_VERSION",
         # CCXT Bridge 凭证
         "ccxt_binance_api_key": "CCXT_BINANCE_API_KEY",
