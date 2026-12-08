@@ -41,6 +41,7 @@ import math
 import os
 import re
 import sqlite3
+import statistics
 import sys
 import traceback
 from collections.abc import Sequence
@@ -941,6 +942,7 @@ def _build_payload(
         "schema_version": SCHEMA_VERSION,
         "run_id": run_id,
         "generated_at": _iso(generated_at),
+        "pattern_fwd_events": _pattern_fwd_events(pattern_dicts, closes),
         "dataset": {
             "dataset_id": record.dataset_id,
             "source_id": record.source_id,
@@ -1148,6 +1150,8 @@ def render_markdown(
         "> 末段形态：右窗口不足 order 根 K 线的标记为「待确认」  ",
         f"> 首次可见口径：{first_seen_text}  ",
         "> 强度口径：0.6×方向性信号最高分 + 0.4×已确认形态最高分（待确认形态不计入）  ",
+        "> 同类历史口径：同形态+同方向跨标的池化；触发点=首次可见；"
+        "触发后表现=固定窗口（5/10/20/60 根）方向性收益  ",
         "",
         "## 概览",
         "",
@@ -1190,21 +1194,28 @@ def render_markdown(
             historical_signals.append((outcome, sig))
 
     regime = (regime_ctx or {}).get("regime")
+    pattern_history = aggregate_pattern_history([o.payload for o in ok])
+    # 形态层面的最新触发：确认期内的形态并入当前信号表（伪信号行）
+    current_rows = current_signals + _pending_pattern_pseudo_signals(ok)
 
-    if current_signals:
+    if current_rows:
         lines.extend(
             [
-                f"## 当前信号（需关注执行，Top {len(current_signals)}）",
+                f"## 当前信号（需关注执行，Top {len(current_rows)}）",
                 "",
                 (
                     "> 当前信号包括：确认期内的形态（`confirmation_pending=True`）"
-                    "以及突破后未到期（`first_seen_time + 合理持有期 > 当前时间`）的信号。"
+                    "以及突破后未到期（`first_seen_time + 合理持有期 > 当前时间`）的信号。  "
+                    "> 同类历史口径：同形态+同方向跨标的池化，触发点=首次可见，"
+                    "统计触发后 5/10/20/60 根的方向性胜率·均值收益；"
+                    "仅计入已收盘且走完对应窗口的形态事件，样本 <5 视为不足。"
                 ),
                 "",
                 _md_table(
                     [
                         "#", "标的", "方向", "评分", "来源", "形态",
                         "入场", "止损", "目标", "触发时间", "首次可见", "状态",
+                        "同类样本", "同类历史表现（胜率·均值）",
                     ],
                     [
                         [
@@ -1225,8 +1236,11 @@ def render_markdown(
                                 f" · {regime_signal_note(sig.get('direction'), regime)}"
                                 if regime_signal_note(sig.get("direction"), regime) else ""
                             ),
+                            *_history_cells(pattern_history.get(
+                                (sig.get("pattern_type"), sig.get("direction"))
+                            )),
                         ]
-                        for i, (o, sig) in enumerate(current_signals, 1)
+                        for i, (o, sig) in enumerate(current_rows, 1)
                     ],
                 ),
                 "",
@@ -1792,6 +1806,140 @@ def _is_current_signal(
     return True
 
 
+# ── 同类形态历史表现统计 ─────────────────────────────────────────────
+# 触发后前向收益窗口（根 K 线）；样本低于阈值视为统计意义不足。
+FWD_HORIZONS: tuple[int, ...] = (5, 10, 20, 60)
+MIN_HISTORY_SAMPLES = 5
+
+
+def _pattern_fwd_events(
+    pattern_dicts: Sequence[dict[str, Any]],
+    closes: Sequence[Any],
+) -> list[dict[str, Any]]:
+    """从形态列表提取历史触发事件的前向收益（用于跨标的池化统计）。
+
+    事件 = 一条已确认形态（待确认形态右窗口不足，不能作为历史样本）；
+    触发点 = 首次可见 index（与可执行口径一致）；方向性收益 = 多头取
+    未来涨幅、空头取未来跌幅。某窗口尚未走完时该 horizon 记 None。
+    """
+    n = len(closes)
+    events: list[dict[str, Any]] = []
+    for p in pattern_dicts:
+        if p.get("confirmation_pending"):
+            continue
+        fs = p.get("first_seen_index")
+        direction = p.get("direction")
+        if not isinstance(fs, int) or fs < 0 or direction not in ("long", "short"):
+            continue
+        base = _safe_float(closes[fs]) if fs < n else None
+        if base is None or base <= 0:
+            continue
+        event: dict[str, Any] = {"type": p.get("type"), "direction": direction}
+        for h in FWD_HORIZONS:
+            ret = None
+            if fs + h < n:
+                px = _safe_float(closes[fs + h])
+                if px is not None:
+                    ret = px / base - 1
+                    if direction == "short":
+                        ret = -ret
+            event[f"r{h}"] = ret
+        events.append(event)
+    return events
+
+
+def aggregate_pattern_history(
+    payloads: Sequence[dict[str, Any]],
+) -> dict[tuple[str | None, str], dict[int, dict[str, float | int | None]]]:
+    """跨标的池化聚合：(形态类型, 方向) → 各 horizon 的样本/胜率/均值/中位数。"""
+    pool: dict[tuple[str | None, str], dict[str, list[float]]] = {}
+    for payload in payloads:
+        for ev in payload.get("pattern_fwd_events") or []:
+            key = (ev.get("type"), ev.get("direction"))
+            bucket = pool.setdefault(
+                key, {f"r{h}": [] for h in FWD_HORIZONS})
+            for h in FWD_HORIZONS:
+                r = ev.get(f"r{h}")
+                if r is not None:
+                    bucket[f"r{h}"].append(r)
+    stats: dict[tuple[str | None, str], dict[int, dict[str, float | int | None]]] = {}
+    for key, bucket in pool.items():
+        stats[key] = {
+            h: {
+                "n": len(bucket[f"r{h}"]),
+                "win_rate": (
+                    sum(1 for v in bucket[f"r{h}"] if v > 0) / len(bucket[f"r{h}"])
+                    if bucket[f"r{h}"] else None
+                ),
+                "mean": (
+                    sum(bucket[f"r{h}"]) / len(bucket[f"r{h}"])
+                    if bucket[f"r{h}"] else None
+                ),
+                "median": (
+                    statistics.median(bucket[f"r{h}"]) if bucket[f"r{h}"] else None
+                ),
+            }
+            for h in FWD_HORIZONS
+        }
+    return stats
+
+
+def _history_cells(hist: dict[int, dict[str, Any]] | None) -> tuple[str, str]:
+    """返回当前信号表的（同类样本, 同类历史表现）两个单元格文本。"""
+    if not hist:
+        return "—", "—"
+    n20 = hist[20]["n"]
+    if n20 < MIN_HISTORY_SAMPLES:
+        return str(n20), f"样本不足（n={n20}）"
+    parts: list[str] = []
+    for h in FWD_HORIZONS:
+        s = hist[h]
+        win = (
+            f"{s['win_rate'] * 100:.0f}%"
+            if s["win_rate"] is not None else "—"
+        )
+        mean = (
+            f"{s['mean'] * 100:+.1f}%"
+            if s["mean"] is not None else "—"
+        )
+        parts.append(f"{h}根 {win}·{mean}")
+    return str(n20), "；".join(parts)
+
+
+def _pending_pattern_pseudo_signals(
+    ok: Sequence[DatasetOutcome],
+) -> list[tuple[DatasetOutcome, dict[str, Any]]]:
+    """确认期内的形态 → 当前信号表行（形态层面的最新触发）。
+
+    每标的取 end_index 最新的 3 条待确认形态，转为与信号行同构的伪信号，
+    便于共用同一张表的列渲染与同类历史统计查询。
+    """
+    rows: list[tuple[DatasetOutcome, dict[str, Any]]] = []
+    for outcome in ok:
+        payload = outcome.payload
+        assert payload is not None
+        pending = sorted(
+            (p for p in payload["patterns"] if p.get("confirmation_pending")),
+            key=lambda p: -(p.get("end_index") or 0),
+        )
+        for p in pending[:3]:
+            rows.append((outcome, {
+                "direction": p.get("direction"),
+                "direction_label": p.get("direction_label"),
+                "score": p.get("score"),
+                "source_label": "形态·待确认",
+                "pattern_type": p.get("type"),
+                "pattern_label": p.get("type_label"),
+                "entry_price": _pattern_level(p),
+                "stop_loss_hint": None,
+                "target_hint": None,
+                "time": p.get("end_time"),
+                "first_seen_time": p.get("first_seen_time"),
+                "confirmation_pending": True,
+            }))
+    return rows
+
+
 def _pattern_level(pattern: dict[str, Any]) -> float | None:
     value = pattern.get("breakout_level") or pattern.get("entry_price")
     return _safe_float(value)
@@ -1861,11 +2009,19 @@ def render_html(
     historical_signal_count = 0
 
     regime = (regime_ctx or {}).get("regime")
+    pattern_history = aggregate_pattern_history([o.payload for o in ok])
     for idx, (outcome, sig) in enumerate(signal_candidates[: args.top_signals], 1):
         ds = outcome.payload["dataset"]  # type: ignore[index]
         is_current = _is_current_signal(sig, last_bar_iso)
         note = regime_signal_note(sig.get("direction"), regime) if is_current else ""
         status_cell = ""
+        hist_sample, hist_perf = _history_cells(pattern_history.get(
+            (sig.get("pattern_type"), sig.get("direction"))
+        ))
+        hist_cells = (
+            f'<td class="num">{_esc(hist_sample)}</td>'
+            f'<td class="muted">{_esc(hist_perf)}</td>'
+        )
         if is_current:
             status_txt = "🔴 确认中" if sig.get("confirmation_pending") else "⚠️ 有效期内"
             status_full = status_txt + (f" · {note}" if note else "")
@@ -1885,6 +2041,7 @@ def render_html(
             f'<td class="muted">{(sig.get("time") or "")[:10]}</td>'
             f'<td class="muted">{(sig.get("first_seen_time") or "")[:10]}</td>'
             + status_cell
+            + hist_cells
             + "</tr>"
         )
         if is_current:
@@ -1894,13 +2051,44 @@ def render_html(
             historical_signal_rows.append(row)
             historical_signal_count += 1
 
-    # 构建当前信号表（带状态列）
+    # 形态层面的最新触发：确认期内的形态并入当前信号表
+    for idx, (outcome, sig) in enumerate(
+        _pending_pattern_pseudo_signals(ok), current_signal_count + 1
+    ):
+        ds = outcome.payload["dataset"]  # type: ignore[index]
+        note = regime_signal_note(sig.get("direction"), regime)
+        hist_sample, hist_perf = _history_cells(pattern_history.get(
+            (sig.get("pattern_type"), sig.get("direction"))
+        ))
+        current_signal_rows.append(
+            "<tr>"
+            f'<td class="num">{idx}</td>'
+            f"<td><b>{_esc(ds['symbol'])}</b>"
+            f"<div class=\"muted\">{_esc(ds['source_id'])}</div></td>"
+            f"<td>{_dir_badge(sig.get('direction'), sig.get('direction_label'))}</td>"
+            f'<td class="num">{_fmt_num(sig.get("score"), 1)}</td>'
+            f"<td>{_esc(sig.get('source_label') or '—')}</td>"
+            f"<td>{_esc(sig.get('pattern_label') or '—')}</td>"
+            f'<td class="num">{_fmt_price(sig.get("entry_price"))}</td>'
+            f'<td class="num">{_fmt_price(sig.get("stop_loss_hint"))}</td>'
+            f'<td class="num">{_fmt_price(sig.get("target_hint"))}</td>'
+            f'<td class="muted">{(sig.get("time") or "")[:10]}</td>'
+            f'<td class="muted">{(sig.get("first_seen_time") or "")[:10]}</td>'
+            f'<td class="muted">{_esc("🔴 确认中" + (f" · {note}" if note else ""))}</td>'
+            f'<td class="num">{_esc(hist_sample)}</td>'
+            f'<td class="muted">{_esc(hist_perf)}</td>'
+            "</tr>"
+        )
+        current_signal_count += 1
+
+    # 构建当前信号表（带状态列与同类历史统计列）
     if current_signal_rows:
         current_signal_table = (
             '<div class="table-wrap"><table><thead><tr>'
             "<th>#</th><th>标的</th><th>方向</th><th>评分</th><th>来源</th><th>形态</th>"
             "<th>入场</th><th>止损</th><th>目标</th><th>触发时间</th><th>首次可见</th>"
-            "<th>状态</th></thead><tbody>"
+            "<th>状态</th><th>同类样本</th><th>同类历史表现（胜率·均值）</th>"
+            "</thead><tbody>"
             + ''.join(current_signal_rows)
             + '</tbody></table></div>'
         )
@@ -2154,7 +2342,7 @@ def render_html(
   {_regime_banner_html(regime_ctx)}
 
   <section class="panel">
-    <h2>当前信号 <span class="hint">需关注执行（确认期内 / 有效期内）</span></h2>
+    <h2>当前信号 <span class="hint">需关注执行（确认期内 / 有效期内）· 同类历史=同形态+方向跨标的池化，触发后 5/10/20/60 根胜率·均值</span></h2>
     {current_signal_table}
     <h2>历史信号 <span class="hint">用于效果评估（已到期）</span></h2>
     {historical_signal_table}
