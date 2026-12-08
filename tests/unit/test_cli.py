@@ -863,6 +863,76 @@ class TestBuildConnector:
             wiring.build_connector("nope", Settings_load(), {})
 
 
+# ── source 级共享限流器（并行 backfill 前置：方案 A 阶段 3）────────────
+
+
+class TestSharedRateLimiter:
+    """build_connector 统一绑定 source 级共享令牌桶。
+
+    契约：同源多 dataset 并行时聚合请求速率 ≤ 源级契约值（429 防护）。
+    """
+
+    def test_same_source_connectors_share_limiter(self) -> None:
+        """Given 同源构造两个 connector Then 共享同一 RateLimiter 实例。"""
+        conn_a = wiring.build_connector("yahoo", Settings_load(), {})
+        conn_b = wiring.build_connector("yahoo", Settings_load(), {})
+        conn_a.close()
+        conn_b.close()
+        assert conn_a._rate_limiter is conn_b._rate_limiter
+        # 速率参数保持连接器契约值（yahoo 0.5 req/s，burst 5）
+        assert conn_a._rate_limiter.rate == pytest.approx(0.5)
+        assert conn_a._rate_limiter.burst == 5
+
+    def test_different_sources_get_different_limiters(self) -> None:
+        """Given 不同源构造 connector Then 各自独立令牌桶。"""
+        conn_yahoo = wiring.build_connector("yahoo", Settings_load(), {})
+        conn_alt = wiring.build_connector("alternative", Settings_load(), {})
+        conn_alt.close()
+        conn_yahoo.close()
+        assert conn_yahoo._rate_limiter is not conn_alt._rate_limiter
+
+    def test_shared_limiter_caps_aggregate_rate(self) -> None:
+        """Given 同源两连接器并发 acquire Then 共享桶令聚合速率受契约约束。
+
+        rate=5/s、burst=1：线程 A 先取走唯一令牌后，线程 B 的 acquire 必须
+        等待 ~1/5s 才放行——证明共享桶在多线程下真正生效。
+        """
+        import threading
+        import time as _time
+
+        limiter = wiring.shared_rate_limiter("test_shared_cap", rate=5.0, burst=1)
+        limiter._tokens = 0.0  # 清空桶，避免前序测试残留令牌
+        limiter._cooldown_until = 0.0
+
+        acquired_order: list[str] = []
+
+        def _acquire(name: str) -> None:
+            limiter.acquire(1)
+            acquired_order.append(name)
+
+        t0 = _time.monotonic()
+        t1 = threading.Thread(target=_acquire, args=("a",))
+        t2 = threading.Thread(target=_acquire, args=("b",))
+        t1.start()
+        t2.start()
+        t1.join(timeout=10)
+        t2.join(timeout=10)
+        elapsed = _time.monotonic() - t0
+
+        # 两个 acquire 共享 5 req/s 桶：第二个必须等待 ≥ 0.1s
+        assert sorted(acquired_order) == ["a", "b"]
+        assert elapsed >= 0.1
+
+    def test_connector_without_limiter_is_noop(self) -> None:
+        """Given 无 _rate_limiter 属性的连接器 Then 绑定为 no-op 不报错。"""
+
+        class _BareConnector:
+            source_id = "bare"
+
+        wiring._bind_shared_rate_limiter("bare", _BareConnector())  # type: ignore[arg-type]
+        assert not hasattr(_BareConnector, "_rate_limiter")
+
+
 # ── open_meta 启动修复（审计 SR-01，D03 §5.5）──────────────────────────
 
 

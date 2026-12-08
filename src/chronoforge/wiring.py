@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import threading
 import time
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -33,6 +34,7 @@ from chronoforge.connectors.ccxt_bridge import CcxtBridgeConnector
 from chronoforge.connectors.deribit import DeribitConnector
 from chronoforge.connectors.errors import ConfigError
 from chronoforge.connectors.fred import FREDConnector
+from chronoforge.connectors.ratelimit import RateLimiter
 from chronoforge.connectors.sec_edgar import SECEdgarConnector
 from chronoforge.connectors.sosovalue import SoSoValueConnector
 from chronoforge.pipeline.runner import PipelineRunner, RunContext
@@ -82,7 +84,7 @@ def open_meta(settings: Settings, *, repair: bool = False) -> MetaStore:
     return meta
 
 
-def build_connector(
+def _build_connector_impl(
     source_id: str, settings: Settings, params: dict[str, Any]
 ) -> DataConnector:
     """按 source_id 构造 connector（D04 §4；CLI 不直依赖具体源逻辑）。
@@ -165,6 +167,64 @@ def build_connector(
     raise ConfigError(
         f"Unknown source_id: {source_id}", context={"source": source_id}
     )
+
+
+# ── source 级共享限流器（并行 backfill 前置，方案 A 阶段 3）────────────
+#
+# 各连接器在 __init__ 自建 RateLimiter（per-instance 令牌桶）。串行执行时
+# 同源只有一个活跃实例，「实例级额度 == 源级契约」恰好重合；并行 backfill
+# 中同源多 dataset 并行会使聚合请求速率 ×N 违反源契约（429）。故
+# build_connector 统一把连接器的自建限流器替换为 source 级共享实例：
+# 连接器实现零改动（全部统一使用 _rate_limiter 属性），RateLimiter 自身
+# 线程安全（threading.Lock + 429 全局冷却），聚合速率被硬性压在契约值内。
+
+_LIMITER_REGISTRY_LOCK = threading.Lock()
+_SHARED_LIMITERS: dict[str, RateLimiter] = {}
+
+
+def shared_rate_limiter(source_id: str, rate: float, burst: int) -> RateLimiter:
+    """按 source_id 取（或惰性创建）共享令牌桶。
+
+    Args:
+        source_id: 数据源 ID（注册表键）。
+        rate: 每秒令牌数（契约值）。
+        burst: 桶容量。
+
+    Returns:
+        该 source 进程内唯一的 RateLimiter。
+    """
+    with _LIMITER_REGISTRY_LOCK:
+        limiter = _SHARED_LIMITERS.get(source_id)
+        if limiter is None or limiter.rate != rate or limiter.burst != burst:
+            limiter = RateLimiter(rate=rate, burst=burst)
+            _SHARED_LIMITERS[source_id] = limiter
+        return limiter
+
+
+def _bind_shared_rate_limiter(source_id: str, connector: DataConnector) -> None:
+    """把 connector 的自建限流器替换为 source 级共享实例（速率参数不变）。
+
+    连接器无 _rate_limiter 属性（如测试桩）时为 no-op。
+    """
+    default = getattr(connector, "_rate_limiter", None)
+    if default is None:
+        return
+    connector._rate_limiter = shared_rate_limiter(
+        source_id, default.rate, default.burst
+    )
+
+
+def build_connector(
+    source_id: str, settings: Settings, params: dict[str, Any]
+) -> DataConnector:
+    """构造 connector 并绑定 source 级共享限流器（D04 §4）。
+
+    Raises:
+        ConfigError: 未知 source_id，或必需凭证缺失（FRED 无 key，TC-X-002）。
+    """
+    connector = _build_connector_impl(source_id, settings, params)
+    _bind_shared_rate_limiter(source_id, connector)
+    return connector
 
 
 def build_runner(
