@@ -507,6 +507,16 @@ def detect_drift(
         if col not in nk_cols
         and col not in _EXCLUDED_VALUE_COLS
     ]
+    # 带 release_time_source 的 schema（treasury 类）：release_time 由
+    # _release_time 推导（ESTIMATED 估算 / OBSERVED 抓取时刻），重抓
+    # 近期数据必然变化，属溯源列而非业务漂移，不参与比对。
+    # NUMBER/FLOW 的 release_time 是真实发布时刻（无 source 标记列），
+    # 保持参与 drift 判断。
+    if "release_time_source" in old_table.column_names:
+        value_cols = [
+            col for col in value_cols
+            if col not in ("release_time", "release_time_source")
+        ]
     if not value_cols:
         return []
 
