@@ -19,6 +19,7 @@ from pathlib import Path
 import structlog
 
 from chronoforge.exceptions import StorageError
+from chronoforge.quality.continuity import parse_frequency_seconds
 from chronoforge.storage.migrations import _all_migrations
 
 logger = structlog.get_logger()
@@ -807,12 +808,17 @@ class MetaStore:
             if cp_row is not None and cp_row[0] is not None and cp_row[1] is not None:
                 last_success = cp_row[0]
                 frequency = cp_row[1]
-                # 契约声明（审计 M-11）：dataset_registry.frequency 以数值
-                # "小时" 表示（如 "24" = 每日更新一次），与 quality 层的
-                # D06 间隔简写（"1m"/"1d"）语义不同。非数值无法参与 STALE
-                # 判定，显式告警（不再静默跳过）。
+                # 契约口径（审计 M-11 修订）：dataset_registry.frequency 与
+                # 全项目统一使用 D06 间隔简写（"1h"/"1d"/"1Q"，唯一解析口径
+                # 为 quality.continuity.parse_frequency_seconds）；同时兼容
+                # 历史数值（如 "24" 视为小时数）。两者都失败则无法参与
+                # STALE 判定，显式告警（不再静默跳过）。
                 try:
-                    freq_hours = float(frequency)
+                    seconds = parse_frequency_seconds(frequency)
+                    if seconds is not None:
+                        freq_hours = seconds / 3600
+                    else:
+                        freq_hours = float(frequency)
                     last_dt = datetime.fromisoformat(
                         last_success.replace("Z", "+00:00")
                     )
