@@ -162,6 +162,7 @@ function attachStream(root, runId, spec) {
           h("span", { class: ST_CLS[d.state] ?? "dim", text: d.state }),
           d.exit_code != null ? ` exit ${d.exit_code}` : "",
         ]),
+        cancelBtn(runId, d.state),
       );
       const arts = d.artifacts ?? [];
       artifactsEl.replaceChildren("产物：",
@@ -174,6 +175,27 @@ function attachStream(root, runId, spec) {
     }
   };
   es.onerror = () => { /* 终态关闭或断连：由 state 事件/刷新兜底 */ };
+}
+
+/** 取消按钮：仅 queued/running 可见；点击后置灰等待终态事件回写 */
+function cancelBtn(runId, state) {
+  const live = state === "queued" || state === "running";
+  if (!live) return h("span");
+  const btn = h("button", {
+    class: "rf cancel", text: "■ 取消", style: "float:right;color:var(--red);border-color:var(--line)",
+    title: "SIGINT/SIGTERM 分级终止（DESIGN.md §6）",
+  });
+  btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    btn.textContent = "取消中…";
+    try {
+      await api.post(`/api/tasks/${runId}/cancel`);
+    } catch (e) {
+      btn.textContent = "取消失败";
+      btn.title = e.message;
+    }
+  });
+  return btn;
 }
 
 function appendLine(term, text) {
@@ -197,6 +219,22 @@ async function renderHistory(box, runs) {
       ev.preventDefault();
       attachStream(document.getElementById("main"), r.id, { label: r.label });
     });
+    const actions = [];
+    if (live) {
+      const cancel = h("a", { href: "#", class: "err", title: "终止该任务" }, ["取消"]);
+      cancel.addEventListener("click", async (ev) => {
+        ev.preventDefault();
+        cancel.textContent = "取消中…";
+        try {
+          await api.post(`/api/tasks/${r.id}/cancel`);
+          void refreshHistory();
+        } catch (e) {
+          cancel.textContent = "失败";
+          cancel.title = e.message;
+        }
+      });
+      actions.push(cancel);
+    }
     return h("tr", {}, [
       h("td", { text: fmtTime(r.started_at) }),
       h("td", {}, [label]),
@@ -205,11 +243,12 @@ async function renderHistory(box, runs) {
         r.exit_code != null ? ` exit ${r.exit_code}` : ""]),
       h("td", { class: "num", text: duration(r) }),
       h("td", {}, ...(r.artifacts ?? []).map((a) => h("a", { href: `/${a}`, target: "_blank" }, ["产物 "]))),
+      h("td", {}, ...actions),
     ]);
   });
   box.replaceChildren(
     h("h3", {}, ["history · 最近 50（var/run/ui_tasks.json）"]),
-    rows.length ? table(["ts", "task", "params", "state", "dur", "artifacts"], rows)
+    rows.length ? table(["ts", "task", "params", "state", "dur", "artifacts", "操作"], rows)
       : h("div", { class: "empty" }, ["暂无任务历史"]),
   );
 }

@@ -64,7 +64,11 @@ async def guard(
         content_type = request.headers.get("content-type", "").split(";", 1)[0].strip()
         if content_type != "application/json" or request.headers.get("x-cf-ui") != "1":
             return JSONResponse({"error": "bad request headers"}, status_code=400)
-    return await call_next(request)
+    response = await call_next(request)
+    # 静态资产无 Cache-Control 时浏览器走启发式缓存，前端改版后拿旧模块不重验；
+    # no-cache = 每次协商（ETag 未变走 304，变了立即生效）
+    response.headers["Cache-Control"] = "no-cache"
+    return response
 
 
 class TaskStartRequest(BaseModel):
