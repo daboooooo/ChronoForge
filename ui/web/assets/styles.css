@@ -36,16 +36,22 @@ body{background:var(--bg);color:var(--txt);font:13px/1.55 "SF Mono",Menlo,Consol
   padding:2px 12px;cursor:pointer;font:12px "SF Mono",Menlo,monospace}
 .rf:hover{border-color:var(--grn2)}
 .grid{display:grid;gap:14px}
-.box{border:1px solid var(--line);border-radius:6px;background:var(--panel);padding:12px 14px}
+.grid>*{min-width:0} /* 防 grid 子项被长内容撑出布局（min-width:auto 默认值） */
+.box{border:1px solid var(--line);border-radius:6px;background:var(--panel);padding:12px 14px;
+  overflow-x:auto} /* 宽表格（历史 params/dataset 表）横向滚动而非撑破 */
 .box h3{font-size:12px;color:var(--dim);margin-bottom:8px;font-weight:400;
   text-transform:uppercase;letter-spacing:1px}
 h3 .cmd{color:var(--cyn);text-transform:none;letter-spacing:0;float:right}
 table{width:100%;border-collapse:collapse;font-size:12.5px}
 th{color:var(--dim);text-align:left;font-weight:400;padding:4px 8px;border-bottom:1px solid var(--line)}
-td{padding:5px 8px;border-bottom:1px dashed #14210f;color:var(--txt)}
+td{padding:5px 8px;border-bottom:1px dashed #14210f;color:var(--txt);word-break:break-word}
 tr:hover td{background:#0f1a0f}
 td.num{font-variant-numeric:tabular-nums;text-align:right}
 td.dim,.dim{color:var(--dim)}
+/* 运行面板终端（tasks.js .term）：内含滚动，长行折行，不溢出面板 */
+.term{background:#060a06;border:1px solid var(--line);border-radius:6px;padding:12px 14px;
+  height:300px;overflow:auto;font-size:12.5px;line-height:1.6;
+  white-space:pre-wrap;overflow-wrap:anywhere}
 a{color:var(--cyn);text-decoration:none}
 a:hover{text-decoration:underline}
 .ok{color:var(--grn)}.err{color:var(--red)}.warn{color:var(--yel)}.run{color:var(--cyn)}
