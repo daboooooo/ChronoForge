@@ -59,9 +59,14 @@ from chronoforge.models.macro import NUMBER
 from chronoforge.models.quality import QualityFinding, QualityReport
 from chronoforge.security import SecretStr
 
-# FRED 官方限流：120 req/min
-_DEFAULT_RATE = 120.0  # requests per minute
-_DEFAULT_BURST = 120
+# FRED 官方限流：120 req/min。令牌桶参数须保证任意 1 分钟窗口内
+# 请求数 ≤ 120：worst-case ≈ burst + 60×rate。rate=114/60=1.9 req/s
+# （持续 114/min）+ burst=5 → 最坏 ≈119/min，留 1 req 余量。
+# 回测证据（2026-12-09，方案 A 并行验收）：旧参数 rate=120/min +
+# burst=120 在 4 worker 并行下 1 分钟窗口内可发 240 请求，触发 FRED
+# 真实 429（M1SL/M2SL/MICH/PAYEMS 四 dataset RateLimitError FAILED）。
+_DEFAULT_RATE = 114.0  # requests per minute（契约 120/min 内留余量）
+_DEFAULT_BURST = 5
 
 # FRED realtime 窗口最早允许日（ALFRED vintage 下界）。固定下限请求
 # observations，使每条观测回传其真实 vintage（realtime_start），

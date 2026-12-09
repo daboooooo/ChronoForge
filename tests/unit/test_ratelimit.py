@@ -426,3 +426,41 @@ class TestAcceptanceGWT:
         t2.join()
 
         assert rl.available_tokens() >= 0.0
+
+
+# ── 并行 backfill 限流契约回归（方案 A 阶段 5，2026-12-09 回测）────────
+
+
+class TestParallelContractBound:
+    """令牌桶最坏 1 分钟窗口请求数 ≈ burst + 60×rate 必须不超源契约。
+
+    回测证据：rate=120/min + burst=120（旧 FRED 参数）在 4 worker 并行
+    下 1 分钟内可发 240 请求，触发 FRED 真实 429。本测试把
+    「burst 叠加在持续速率之上」的界固化，防止契约参数回退。
+    """
+
+    def test_fred_worst_1min_within_contract(self) -> None:
+        from chronoforge.connectors.fred import _DEFAULT_BURST, _DEFAULT_RATE
+
+        worst_1min = _DEFAULT_BURST + 60.0 * (_DEFAULT_RATE / 60.0)
+        assert worst_1min <= 120.0
+
+    def test_fred_shared_limiter_rejects_sustained_overrun(self) -> None:
+        """Given fred 共享桶（burst 后耗尽）Then 持续请求速率被压回
+        rate 参数（1.9 req/s），不再出现 burst 级超发。"""
+        from chronoforge.connectors.fred import _DEFAULT_BURST, _DEFAULT_RATE
+        from chronoforge.connectors.ratelimit import RateLimiter
+
+        rate = _DEFAULT_RATE / 60.0
+        rl = RateLimiter(rate=rate, burst=_DEFAULT_BURST)
+        rl._tokens = 0.0  # 从空桶起算：只考察持续速率约束
+        rl._cooldown_until = 0.0
+
+        n = 20
+        t0 = time.monotonic()
+        for _ in range(n):
+            rl.acquire(1)
+        elapsed = time.monotonic() - t0
+
+        # 持续速率 ≤ rate：n 个请求耗时 ≥ (n-1)/rate（首个立即放行）
+        assert elapsed >= (n - 1) / rate - 0.01
