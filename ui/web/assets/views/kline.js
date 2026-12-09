@@ -2,8 +2,8 @@
  * 数据：/api/kline/runs|datasets|patterns|bars|stats（DESIGN.md §7.1，审计 L-4）
  * 口径注意：interval 由后端按 series 间距推断（与形态/指标同口径），前端只做渲染 */
 
-import { api } from "../api.js";
-import { fmtDay, fmtTime, h, table } from "../components.js";
+import { api } from "../api.js?v=m4r2";
+import { fmtDay, fmtTime, h, table } from "../components.js?v=m4r2";
 
 const DIR_COLOR = { long: "#4ade80", short: "#f87171", neutral: "#67e8f9" };
 const DIR_TEXT = { long: "▲ 看多", short: "▼ 看空", neutral: "● 中性" };

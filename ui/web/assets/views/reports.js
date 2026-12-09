@@ -1,7 +1,8 @@
-/* P3 报告中心（M1）：分类 Tab + 产物表 + iframe 内嵌预览 */
+/* P3 报告中心（布局优化版）：分类 Tab + 顶部下拉选报告（默认最新）+
+ * 全宽 iframe 预览——不再左右分栏列文件表，大空间留给内容 */
 
-import { api } from "../api.js";
-import { fmtBytes, fmtTime, h, table } from "../components.js";
+import { api } from "../api.js?v=m4r2";
+import { fmtBytes, fmtTime, h } from "../components.js?v=m4r2";
 
 const CAT_ORDER = ["流动性日报", "K线分析", "FDAM", "TGA"];
 
@@ -16,7 +17,7 @@ export async function render(root) {
   ]));
 
   if (!entries.length) {
-    root.append(h("div", { class: "ph" }, ["尚无已生成报告。M2 任务中心可用后在此一键生成。"]));
+    root.append(h("div", { class: "ph" }, ["尚无已生成报告。任务中心可用后在此一键生成。"]));
     return;
   }
 
@@ -25,27 +26,27 @@ export async function render(root) {
   const cats = CAT_ORDER.filter((c) => counts[c]);
 
   const tabs = h("div", { class: "tabs" });
-  const listBox = h("div", { class: "box" });
-  const previewBox = h("div", { class: "box" }, [
-    h("h3", {}, ["preview · iframe ", h("span", { class: "cmd", text: "点击左侧产物载入" })]),
-    h("div", { class: "ph", text: "（未选择报告）" }),
-  ]);
+  const sel = h("select", { style: "max-width:420px" });
+  const meta = h("span", { class: "dim" });
+  const frame = h("iframe", { style: "height:calc(100vh - 190px)", title: "report preview" });
+
+  let current = null;
+
+  function load(entry) {
+    current = entry;
+    frame.src = entry.web_path;
+    frame.title = entry.title;
+    meta.replaceChildren(
+      `${fmtTime(entry.mtime)} · ${fmtBytes(entry.size)} · `,
+      h("a", { href: entry.web_path, target: "_blank" }, ["新窗口打开 ↗"]),
+    );
+  }
 
   function showCat(cat) {
     for (const t of tabs.children) t.classList.toggle("on", t.dataset.cat === cat);
-    const rows = entries.filter((e) => e.category === cat).map((e) => {
-      const link = h("a", { href: e.web_path, target: "_blank" }, [e.title]);
-      link.addEventListener("click", (ev) => {
-        ev.preventDefault();
-        loadPreview(previewBox, e);
-      });
-      return h("tr", {}, [
-        h("td", {}, [link]),
-        h("td", { text: fmtTime(e.mtime) }),
-        h("td", { class: "num", text: fmtBytes(e.size) }),
-      ]);
-    });
-    listBox.replaceChildren(h("h3", {}, [`${cat} · ${rows.length}`]), table(["title", "mtime", "size"], rows));
+    const list = entries.filter((e) => e.category === cat); // 已按 mtime 倒序
+    sel.replaceChildren(...list.map((e) => h("option", { value: e.web_path, text: e.title })));
+    if (list.length) load(list[0]); // 默认选第一份（最新）
   }
 
   cats.forEach((cat, i) => {
@@ -54,17 +55,18 @@ export async function render(root) {
     tabs.append(b);
     if (i === 0) b.classList.add("on");
   });
+  sel.addEventListener("change", () => {
+    const hit = entries.find((e) => e.web_path === sel.value);
+    if (hit) load(hit);
+  });
 
-  root.append(tabs, h("div", { class: "grid", style: "grid-template-columns:1fr 1fr;align-items:start" }, [listBox, previewBox]));
-  if (cats.length) showCat(cats[0]);
-}
-
-function loadPreview(previewBox, entry) {
-  const iframe = h("iframe", { src: entry.web_path, title: entry.title });
-  previewBox.replaceChildren(
-    h("h3", {}, [`${entry.category} · ${entry.title} `, h("span", { class: "cmd", text: entry.web_path })]),
-    iframe,
+  root.append(
+    h("div", { class: "box", style: "display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:12px" }, [
+      tabs, sel, meta,
+    ]),
+    frame,
   );
+  if (cats.length) showCat(cats[0]);
 }
 
 async function rerender(root) {

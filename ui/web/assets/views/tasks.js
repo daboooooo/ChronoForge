@@ -1,8 +1,8 @@
 /* P2 任务中心（M2）：白名单任务目录 + 参数表单 + SSE 运行面板 + 历史表
  * 视觉规格：mockup-c-console.html（命令面板 + 终端日志） */
 
-import { api } from "../api.js";
-import { fmtTime, h, table } from "../components.js";
+import { api } from "../api.js?v=m4r2";
+import { fmtTime, h, table } from "../components.js?v=m4r2";
 
 const ST_CLS = {
   queued: "run", running: "run", success: "ok",

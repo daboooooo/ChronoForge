@@ -1,7 +1,7 @@
 /* P1 总览 Dashboard（M1）：批次状态 + 最新报告卡片 + 最近 pipeline run */
 
-import { api } from "../api.js";
-import { fmtBytes, fmtTime, h, statusSpan, table } from "../components.js";
+import { api } from "../api.js?v=m4r2";
+import { fmtBytes, fmtTime, h, statusSpan, table } from "../components.js?v=m4r2";
 
 function dailyBatchBox(batch) {
   const rows = [];

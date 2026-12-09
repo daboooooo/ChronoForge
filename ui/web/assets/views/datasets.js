@@ -1,8 +1,8 @@
 /* P5 数据集浏览（M4）：DuckDB 直扫统计 + 注册表关联 + 快照留档触发
  * 数据：/api/datasets（后端按类型缓存 TTL 600s，refresh=1 强制重扫） */
 
-import { api } from "../api.js";
-import { fmtTime, h, table } from "../components.js";
+import { api } from "../api.js?v=m4r2";
+import { fmtTime, h, table } from "../components.js?v=m4r2";
 
 export async function render(root) {
   const typeSel = h("select", {}, [h("option", { value: "", text: "全部类型" })]);

@@ -1,14 +1,14 @@
 /* 控制台入口：侧栏树形导航 + hash 参数路由 + 页脚锁状态
  * 路由：#/key?params —— 支持跨视图预填（如 datasets → tasks?task=data_backfill&entities=X） */
 
-import { api } from "./api.js";
-import { fmtTime, h } from "./components.js";
-import { render as renderOverview } from "./views/overview.js";
-import { render as renderReports } from "./views/reports.js";
-import { render as renderTasks } from "./views/tasks.js";
-import { render as renderKline } from "./views/kline.js";
-import { render as renderDatasets } from "./views/datasets.js";
-import { render as renderViz } from "./views/viz.js";
+import { api } from "./api.js?v=m4r2";
+import { fmtTime, h } from "./components.js?v=m4r2";
+import { render as renderOverview } from "./views/overview.js?v=m4r2";
+import { render as renderReports } from "./views/reports.js?v=m4r2";
+import { render as renderTasks } from "./views/tasks.js?v=m4r2";
+import { render as renderKline } from "./views/kline.js?v=m4r2";
+import { render as renderDatasets } from "./views/datasets.js?v=m4r2";
+import { render as renderViz } from "./views/viz.js?v=m4r2";
 
 const NAV = [
   { key: "overview", label: "[1] status 总览", render: renderOverview },

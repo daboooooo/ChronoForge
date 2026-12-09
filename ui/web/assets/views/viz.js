@@ -1,7 +1,7 @@
 /* P6 可视化站点入口（M4）：iframe 嵌入 /viz/ + 刷新数据（viz_refresh 任务）+ 直达链接 */
 
-import { api } from "../api.js";
-import { h } from "../components.js";
+import { api } from "../api.js?v=m4r2";
+import { h } from "../components.js?v=m4r2";
 
 export async function render(root) {
   const frame = h("iframe", { src: "/viz/", style: "height:calc(100vh - 160px)", title: "USD 流动性可视化站点" });
