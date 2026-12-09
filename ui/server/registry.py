@@ -41,6 +41,7 @@ class TaskSpec:
     timeout_s: int
     write: bool = True
     self_lock: bool = False  # True: 子进程自身获取写锁（shell 包装）
+    base_args: tuple[str, ...] = ()  # 固定静态参数（子命令 / --due-only / --out 等）
     params: tuple[ParamSpec, ...] = field(default_factory=tuple)
     chain: tuple[str, ...] = ()  # report_chain 的步骤顺序（generate_report 的 report key）
 
@@ -108,6 +109,8 @@ SPECS: tuple[TaskSpec, ...] = (
         kind="python",
         script="scripts/backfill_datasets.py",
         timeout_s=600,
+        # 缺 --due-only 会触发全量回填（DESIGN.md §6 表口径），静态参数必须显式携带
+        base_args=("--due-only", "--window-seconds", "21600"),
     ),
     TaskSpec(
         id="data_backfill",
@@ -131,6 +134,7 @@ SPECS: tuple[TaskSpec, ...] = (
         script="scripts/hourly_update.sh",
         timeout_s=1200,
         self_lock=True,
+        base_args=("daily",),  # 缺子命令会落入 loop 模式（前台常驻）
     ),
     TaskSpec(
         id="data_run",
@@ -140,6 +144,7 @@ SPECS: tuple[TaskSpec, ...] = (
         script="scripts/hourly_update.sh",
         timeout_s=1200,
         self_lock=True,
+        base_args=("run",),
     ),
     TaskSpec(
         id="viz_refresh",
@@ -157,6 +162,7 @@ SPECS: tuple[TaskSpec, ...] = (
         script="scripts/dataset_stats.py",
         timeout_s=600,
         write=False,
+        base_args=("--out", "var/run/dataset_stats_ui.txt"),  # 无 --out 只打印终端，不留档
     ),
 )
 
@@ -219,8 +225,12 @@ def validate_params(spec: TaskSpec, raw: dict[str, object]) -> dict[str, str]:
 
 
 def build_argv(spec: TaskSpec, params: dict[str, str], chain_key: str | None = None) -> list[str]:
-    """参数 → argv（口径同 generate_report.py::build_argv：空值走脚本默认）。"""
-    argv: list[str] = []
+    """参数 → argv（口径同 generate_report.py::build_argv：空值走脚本默认）。
+
+    base_args（子命令 / --due-only 等静态参数）始终在最前——这些参数缺失会
+    使脚本落入错误模式（如 hourly_update.sh 无子命令 = 前台常驻 loop）。
+    """
+    argv: list[str] = list(spec.base_args)
     if chain_key in ("liquidity",) or spec.id == "report_liquidity":
         if params.get("date"):
             argv += ["--date", params["date"]]
