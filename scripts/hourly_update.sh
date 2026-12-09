@@ -38,11 +38,15 @@
 #       batch=run 的更新状态并自动生成日报。
 #
 # 环境变量:
-#   INTERVAL_SECONDS       loop 调度周期（默认 3600，按整小时对齐）
+#   INTERVAL_SECONDS       loop 调度周期（默认 3600，按整点对齐）
 #   WINDOW_SECONDS         backfill 窗口（默认 21600 = 6h，READY-006）
 #   BATCH_TIMEOUT_SECONDS  daily 批次硬超时（默认 900 = 15 分钟）
 #   LOCK_WAIT_SECONDS      等待写锁上限（默认 300 = 5 分钟）
 #   DAILY_SOURCES          daily 刷新的数据源（默认日报输入源；all = 全部）
+#   CHRONOFORGE_BACKFILL_WORKERS  backfill dataset 级并行 worker 数
+#                          （默认 4 = 方案 A 并行；回退串行设 1，行为与
+#                          旧版完全一致。前置线程安全改动见
+#                          docs/review/2026-12-08-download-performance-analysis.md）
 #   UV_BIN                 uv 路径（默认 ~/.local/bin/uv）
 #
 # 日志:
@@ -79,6 +83,9 @@ BATCH_TIMEOUT_SECONDS="${BATCH_TIMEOUT_SECONDS:-900}"
 LOCK_WAIT_SECONDS="${LOCK_WAIT_SECONDS:-300}"
 # daily 批次刷新范围：默认日报输入源（全量）；all = 注册表全部 dataset（--due-only）
 DAILY_SOURCES="${DAILY_SOURCES:-fred treasury_fiscal nyfed yahoo sosovalue}"
+# backfill 并行 worker 数（方案 A 阶段 5 验收后生产启用；回退串行设 1）
+CHRONOFORGE_BACKFILL_WORKERS="${CHRONOFORGE_BACKFILL_WORKERS:-4}"
+export CHRONOFORGE_BACKFILL_WORKERS
 
 # 手动终端下也保证从项目根目录运行：uv 找得到 pyproject，图表 PNG 落在项目根
 cd "$PROJECT_DIR"
