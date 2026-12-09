@@ -16,13 +16,19 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import sqlite3
 import sys
+import time
 from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
 from types import ModuleType
 from typing import Any
+
+import duckdb
+
+from chronoforge.models.identity import partition_time_field  # type: ignore[import-untyped]
 
 ROOT = Path(__file__).resolve().parents[2]
 RUN_DIR = ROOT / "var" / "run"
@@ -54,6 +60,32 @@ def _read_json(path: Path) -> dict[str, Any] | None:
 
 def _iso_mtime(path: Path) -> str:
     return datetime.fromtimestamp(path.stat().st_mtime, tz=UTC).isoformat()
+
+
+def _now_iso() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+@lru_cache(maxsize=1)
+def _load_dataset_stats() -> ModuleType:
+    """按路径加载 scripts/dataset_stats.py（复用其两级注册表匹配）。"""
+    spec_path = (ROOT / "scripts" / "dataset_stats.py").as_posix()
+    spec = importlib.util.spec_from_file_location("ui_dataset_stats", spec_path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("无法加载 dataset_stats.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def stats_match(
+    idx: dict[str, list[dict[str, Any]]],
+    ctype: str,
+    entity: str,
+    interval: str,
+) -> list[dict[str, Any]]:
+    return list(_load_dataset_stats().match_datasets(idx, ctype, entity, interval))
 
 
 def health() -> dict[str, Any]:
@@ -184,3 +216,174 @@ def scan_reports() -> list[dict[str, Any]]:
         )
     entries.sort(key=lambda x: x["mtime"], reverse=True)
     return entries
+
+
+# ── 数据集统计（M4 / P5，DESIGN.md §7.1 审计 M-4：DuckDB in-memory 直扫，
+#    口径同 dataset_stats.py，不解析其文本快照，不触碰 query.duckdb catalog） ──
+
+CANONICAL_DIR = ROOT / "data" / "canonical"
+DATASETS_TTL_S = 600  # 全量扫描实测 ~30s，60s TTL 重算占空比过高（§12 补记）
+_datasets_cache: dict[str, dict[str, Any]] = {}  # type → {"computed_at", "rows"}
+TYPE_RE = re.compile(r"^[A-Z_]{1,64}$")
+
+
+def _registry_index() -> tuple[dict[str, list[dict[str, Any]]], dict[str, dict[str, Any]]]:
+    """复用 dataset_stats.py 的两级匹配：构建其 idx 结构（SQLite 只读）+ 详情表。"""
+    _load_dataset_stats()
+    idx: dict[str, list[dict[str, Any]]] = {}
+    detail: dict[str, dict[str, Any]] = {}
+    if not META_DB.is_file():
+        return idx, detail
+    conn = sqlite3.connect(f"file:{META_DB}?mode=ro", uri=True)
+    try:
+        cur = conn.execute(
+            "SELECT dataset_id, source_id, canonical_type, entity_id, params_json, "
+            "frequency, status FROM dataset_registry WHERE enabled = 1"
+        )
+        for did, src, ctype, entity, params_json, freq, status in cur.fetchall():
+            try:
+                params = json.loads(params_json or "{}")
+            except json.JSONDecodeError:
+                params = {}
+            params = params if isinstance(params, dict) else {}
+            idx.setdefault(ctype, []).append(
+                {
+                    "dataset_id": did,
+                    "source_id": src,
+                    "entity_id": entity,
+                    "interval": params.get("interval"),
+                    "params": params,
+                }
+            )
+            detail[did] = {"frequency": freq, "status": status, "entity_id": entity}
+    except sqlite3.Error:
+        return idx, detail
+    finally:
+        conn.close()
+    return idx, detail
+
+
+def _type_has_interval(type_dir: Path) -> bool:
+    for p in type_dir.glob("entity=*/**/*.parquet"):
+        cols = {
+            r[0] for r in duckdb.sql(
+                f"DESCRIBE SELECT * FROM read_parquet('{p.as_posix()}')"
+            ).fetchall()
+        }
+        return "interval" in cols
+    return False
+
+
+def _scan_type(type_name: str) -> dict[str, Any]:
+    """单类型全量直扫：entity(/interval) 分组行数与时间范围 + 注册表关联。
+
+    时间列按 canonical 类型取 partition_time_field（OHLCV=event_time、
+    FLOW/NUMBER=observation_time、TREASURY_AUCTION=auction_date 等）；
+    列在 parquet 中缺失时退化为仅统计行数（与 dataset_stats.py 同口径）。
+    """
+    type_dir = CANONICAL_DIR / type_name
+    glob = (type_dir / "**" / "*.parquet").as_posix()
+    if not next(type_dir.glob("entity=*/**/*.parquet"), None):
+        return {"computed_at": _now_iso(), "rows": []}
+    has_interval = _type_has_interval(type_dir)
+    time_field = partition_time_field(type_name) or ""
+    probe_file = next(type_dir.glob("entity=*/**/*.parquet")).as_posix()
+    probe_cols = {
+        r[0] for r in duckdb.sql(f"DESCRIBE SELECT * FROM read_parquet('{probe_file}')").fetchall()
+    }
+    if time_field not in probe_cols:
+        time_field = ""
+    time_cols = (
+        f", min({time_field}) AS mn, max({time_field}) AS mx"
+        if time_field
+        else ", NULL AS mn, NULL AS mx"
+    )
+    rows_raw = duckdb.sql(
+        f"SELECT entity{', interval' if has_interval else ''}, count(*) AS n{time_cols} "
+        f"FROM read_parquet('{glob}', hive_partitioning = true) "
+        f"GROUP BY entity{', interval' if has_interval else ''} ORDER BY entity"
+    ).fetchall()
+    idx, detail = _registry_index()
+    rows: list[dict[str, Any]] = []
+    for entity, *rest in rows_raw:
+        interval, n, mn, mx = (rest if has_interval else (None, *rest))
+        # 两级关联（复用 dataset_stats.py::match_datasets：精确匹配 → 标识符分段消歧）
+        matched = stats_match(idx, type_name, entity, interval or "")
+        datasets = [
+            {
+                "dataset_id": d["dataset_id"],
+                "source_id": d["source_id"],
+                "entity_id": d["entity_id"],
+                "frequency": detail.get(d["dataset_id"], {}).get("frequency"),
+                "status": detail.get(d["dataset_id"], {}).get("status"),
+            }
+            for d in matched
+        ]
+        rows.append(
+            {
+                "type": type_name,
+                "entity": entity,
+                "interval": interval,
+                "rows": n,
+                "first": mn.isoformat() if mn else None,
+                "last": mx.isoformat() if mx else None,
+                "datasets": datasets,
+                "entity_ids": sorted({d["entity_id"] for d in datasets if d["entity_id"]}),
+            }
+        )
+    rows.sort(key=lambda r: (r["entity"], r["interval"] or ""))
+    return {"computed_at": _now_iso(), "rows": rows}
+
+
+def dataset_types() -> list[str]:
+    return sorted(
+        d.name for d in CANONICAL_DIR.iterdir()
+        if d.is_dir() and TYPE_RE.fullmatch(d.name)
+    )
+
+
+def datasets(types: list[str] | None = None, refresh: bool = False) -> dict[str, Any]:
+    """canonical 分组统计（按类型缓存 TTL 600s，refresh 强制重扫指定类型）。"""
+    all_types = dataset_types()
+    if types:
+        bad = [t for t in types if not TYPE_RE.fullmatch(t)]
+        if bad:
+            raise ValueError(f"非法类型: {bad}")
+        missing = [t for t in types if t not in all_types]
+        if missing:
+            raise ValueError(f"类型不存在: {missing}")
+    else:
+        types = all_types
+    now = time.time()
+    result_rows: list[dict[str, Any]] = []
+    computed: dict[str, str] = {}
+    for t in types:
+        cached = _datasets_cache.get(t)
+        if refresh or cached is None or now - cached["computed_ts"] > DATASETS_TTL_S:
+            cached = {"computed_ts": now, "computed_at": _now_iso(), "rows": _scan_type(t)["rows"]}
+            _datasets_cache[t] = cached
+        result_rows += cached["rows"]
+        computed[t] = cached["computed_at"]
+    return {
+        "types": all_types,
+        "computed": computed,
+        "total_rows": len(result_rows),
+        "rows": result_rows,
+        "snapshot": _stats_snapshot_info(),
+    }
+
+
+def _stats_snapshot_info() -> dict[str, Any]:
+    """dataset_stats_ui.txt 快照头部（仅供留档参考，不作为数据源）。"""
+    p = RUN_DIR / "dataset_stats_ui.txt"
+    if not p.is_file():
+        return {"exists": False}
+    try:
+        head = p.read_text(encoding="utf-8").splitlines()[:3]
+        generated = next(
+            (line.split(":", 1)[1].strip() for line in head if line.startswith("# 生成时间")),
+            None,
+        )
+        return {"exists": True, "generated_at": generated, "mtime": _iso_mtime(p)}
+    except OSError:
+        return {"exists": False}

@@ -109,6 +109,17 @@ def api_reports() -> dict[str, Any]:
     return {"entries": views.scan_reports()}
 
 
+@app.get("/api/datasets")
+def api_datasets(request: Request) -> dict[str, Any]:
+    types_param = request.query_params.get("types")
+    refresh = request.query_params.get("refresh") == "1"
+    types = [t for t in types_param.split(",") if t] if types_param else None
+    try:
+        return views.datasets(types=types, refresh=refresh)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @app.get("/api/kline/runs")
 def api_kline_runs() -> dict[str, Any]:
     return {"runs": kline.runs()}
@@ -205,7 +216,11 @@ async def api_task_stream(task_run_id: str) -> Response:
     )
 
 
-# 静态托管（只读）：报告产物 / 可视化站点 / 控制台前端
-app.mount("/reports", StaticFiles(directory=ROOT / "reports", follow_symlink=True), name="reports")
-app.mount("/viz", StaticFiles(directory=ROOT / "visualization"), name="viz")
+# 静态托管（只读）：报告产物 / 可视化站点 / 控制台前端（html=True 使目录根自动服务 index.html）
+app.mount(
+    "/reports",
+    StaticFiles(directory=ROOT / "reports", html=True, follow_symlink=True),
+    name="reports",
+)
+app.mount("/viz", StaticFiles(directory=ROOT / "visualization", html=True), name="viz")
 app.mount("/", StaticFiles(directory=UI_WEB, html=True), name="web")

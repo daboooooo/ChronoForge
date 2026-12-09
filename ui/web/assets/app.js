@@ -1,4 +1,5 @@
-/* 控制台入口：侧栏树形导航 + hash 路由 + 页脚锁状态（M1：P1 总览 / P3 报告中心） */
+/* 控制台入口：侧栏树形导航 + hash 参数路由 + 页脚锁状态
+ * 路由：#/key?params —— 支持跨视图预填（如 datasets → tasks?task=data_backfill&entities=X） */
 
 import { api } from "./api.js";
 import { fmtTime, h } from "./components.js";
@@ -6,13 +7,16 @@ import { render as renderOverview } from "./views/overview.js";
 import { render as renderReports } from "./views/reports.js";
 import { render as renderTasks } from "./views/tasks.js";
 import { render as renderKline } from "./views/kline.js";
+import { render as renderDatasets } from "./views/datasets.js";
+import { render as renderViz } from "./views/viz.js";
 
 const NAV = [
   { key: "overview", label: "[1] status 总览", render: renderOverview },
   { key: "tasks", label: "[2] run 任务中心", render: renderTasks },
   { key: "reports", label: "[3] reports 报告中心", render: renderReports },
   { key: "kline", label: "[4] kline K线形态", render: renderKline },
-  { key: "datasets", label: "[5] datasets 数据集", render: null, note: "M4 实现" },
+  { key: "datasets", label: "[5] datasets 数据集", render: renderDatasets },
+  { key: "viz", label: "[6] viz 可视化站点", render: renderViz },
 ];
 
 const navEl = document.getElementById("nav");
@@ -22,13 +26,7 @@ const footEl = document.getElementById("foot");
 function buildNav() {
   for (const item of NAV) {
     const btn = h("button", { class: "tg", text: item.label, "data-key": item.key });
-    if (!item.render) {
-      btn.classList.add("disabled");
-      btn.title = `${item.note}（M1 骨架未含）`;
-      btn.addEventListener("click", () => showPlaceholder(item));
-    } else {
-      btn.addEventListener("click", () => go(item.key));
-    }
+    btn.addEventListener("click", () => go(item.key));
     navEl.append(btn);
   }
 }
@@ -37,23 +35,23 @@ function markActive(key) {
   for (const b of navEl.children) b.classList.toggle("on", b.dataset.key === key);
 }
 
-function showPlaceholder(item) {
-  markActive("");
-  mainEl.replaceChildren(
-    h("div", { class: "hd" }, [h("h1", { text: item.label }), h("span", { class: "st" }, [item.note])]),
-    h("div", { class: "ph" }, [`该视图在 ${item.note} 阶段交付（ui/DESIGN.md §10）。当前为 M1 只读骨架。`]),
-  );
-  location.hash = `#/${item.key}`;
+function go(key) {
+  if (`#/${key}` === location.hash) return;
+  location.hash = `#/${key}`; // hashchange → route
 }
 
-async function go(key) {
-  const item = NAV.find((n) => n.key === key);
-  if (!item) return;
-  markActive(key);
-  location.hash = `#/${key}`;
+async function route() {
+  const raw = location.hash.slice(2) || "overview";
+  const [key, qs] = raw.split("?");
+  const params = Object.fromEntries(new URLSearchParams(qs ?? ""));
+  const item = NAV.find((n) => n.key === key) ?? NAV[0];
+  markActive(item.key);
+  if (!location.hash || `#/${key}` !== location.hash) {
+    history.replaceState(null, "", `#/${item.key}`);
+  }
   mainEl.replaceChildren(h("div", { class: "ph" }, ["loading…"]));
   try {
-    await item.render(mainEl);
+    await item.render(mainEl, params);
   } catch (e) {
     mainEl.replaceChildren(h("div", { class: "err", text: String(e) }));
   }
@@ -78,6 +76,5 @@ async function refreshFooter() {
 buildNav();
 refreshFooter();
 setInterval(refreshFooter, 30000);
-
-const initial = NAV.find((n) => `#/${n.key}` === location.hash && n.render) ? location.hash.slice(2) : "overview";
-go(initial);
+window.addEventListener("hashchange", route);
+route();

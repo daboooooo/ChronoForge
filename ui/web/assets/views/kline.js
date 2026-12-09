@@ -9,7 +9,7 @@ const DIR_COLOR = { long: "#4ade80", short: "#f87171", neutral: "#67e8f9" };
 const DIR_TEXT = { long: "▲ 看多", short: "▼ 看空", neutral: "● 中性" };
 let chart = null;
 
-export async function render(root) {
+export async function render(root, params = {}) {
   let runs;
   try {
     runs = (await api.get("/api/kline/runs")).runs;
@@ -62,7 +62,10 @@ export async function render(root) {
     selDataset.replaceChildren(...ds.map((d) =>
       h("option", { value: d.key, text: `${d.symbol} · ${d.timeframe} · ${(d.summary.trend ?? "?")}` })));
     info.replaceChildren(`${runId} · ${ds.length} 个数据集`);
-    if (ds.length) await loadAll();
+    // 跨视图预选（#/kline?run=X&key=Y）
+    if (params.run && [...selRun.options].some((o) => o.value === params.run)) selRun.value = params.run;
+    if (params.key && [...selDataset.options].some((o) => o.value === params.key)) selDataset.value = params.key;
+    if (selDataset.options.length) await loadAll();
     else resetPane("该 run 无可用数据集（全部 skipped/error）");
   }
 

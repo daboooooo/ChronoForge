@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 SYMBOL_RE = re.compile(r"^[A-Z0-9^.\-]{1,20}$")
 SOURCE_RE = re.compile(r"^[A-Za-z0-9_\-]{0,30}$")
+NAME_RE = re.compile(r"^[A-Za-z0-9_\-.^:]{1,64}$")
 
 
 @dataclass(frozen=True)
@@ -109,6 +110,20 @@ SPECS: tuple[TaskSpec, ...] = (
         timeout_s=600,
     ),
     TaskSpec(
+        id="data_backfill",
+        label="指定范围回填（backfill --entities/--sources）",
+        group="数据刷新",
+        kind="python",
+        script="scripts/backfill_datasets.py",
+        timeout_s=900,
+        params=(
+            ParamSpec(
+                "entities", "实体（entity_id，空格分隔）", "names", "如 BTCUSDT；留空=不过滤"
+            ),
+            ParamSpec("sources", "数据源（空格分隔）", "names", "如 ccxt yahoo；留空=不过滤"),
+        ),
+    ),
+    TaskSpec(
         id="data_daily",
         label="每日批次 + 日报（hourly_update.sh daily）",
         group="数据刷新",
@@ -187,6 +202,14 @@ def validate_params(spec: TaskSpec, raw: dict[str, object]) -> dict[str, str]:
             if bad:
                 raise ParamError(f"{p.label} 含非法标的: {bad}（允许 ^[A-Z0-9^.\\-]{{1,20}}$）")
             text = " ".join(symbols)
+        if p.type == "names":
+            names = text.split()
+            if not names:
+                raise ParamError(f"{p.label} 至少一项")
+            bad = [s for s in names if not NAME_RE.fullmatch(s)]
+            if bad:
+                raise ParamError(f"{p.label} 含非法项: {bad}")
+            text = " ".join(names)
         if p.type == "int" and (not text.isdigit() or int(text) <= 0):
             raise ParamError(f"{p.label} 应为正整数，得到 {text!r}")
         if p.type == "str" and not SOURCE_RE.fullmatch(text):
@@ -210,6 +233,11 @@ def build_argv(spec: TaskSpec, params: dict[str, str], chain_key: str | None = N
             argv += ["--source", params["source"]]
         if params.get("replay") == "1":
             argv += ["--replay"]
+    if spec.id == "data_backfill":
+        for ent in (params.get("entities") or "").split():
+            argv += ["--entities", ent]
+        for src in (params.get("sources") or "").split():
+            argv += ["--sources", src]
     return argv
 
 

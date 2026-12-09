@@ -11,12 +11,13 @@ const ST_CLS = {
 
 let es = null; // 当前 EventSource（切视图时关闭）
 let histBox = null; // 历史表容器（终态后局部刷新）
+let currentInputs = {}; // 当前参数表单输入（跨视图预填用）
 
 function closeStream() {
   if (es) { es.close(); es = null; }
 }
 
-export async function render(root) {
+export async function render(root, params = {}) {
   closeStream();
   let reg, health, runs;
   try {
@@ -57,6 +58,7 @@ export async function render(root) {
 
   function renderForm() {
     const inputs = {};
+    currentInputs = inputs;
     formEl.replaceChildren();
     formEl.append(h("h3", {}, [`${selected.label} `, h("span", { class: "cmd", text: `${selected.id} · timeout ${selected.timeout_s}s` })]));
     if (selected.chain?.length) {
@@ -107,6 +109,21 @@ export async function render(root) {
   );
   renderHistory(histBox, runs.runs);
   if (reg.tasks.length) selectTask(reg.tasks[0]);
+
+  // 跨视图预填（#/tasks?task=data_backfill&entities=X）
+  if (params.task) {
+    const spec = reg.tasks.find((t) => t.id === params.task);
+    if (spec) {
+      selectTask(spec);
+      for (const [k, v] of Object.entries(params)) {
+        if (k === "task") continue;
+        const el = currentInputs[k];
+        if (!el) continue;
+        if (el.type === "checkbox") el.checked = v === "1" || v === "true";
+        else el.value = v;
+      }
+    }
+  }
 }
 
 async function startTask(root, spec, inputs, btn) {
