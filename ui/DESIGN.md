@@ -145,11 +145,19 @@ ui/
 
 约束：
 
-- **互斥类别（写）全局同时只允许 1 个任务**，且运行**全程**由 TaskManager 持有
-  `var/run/update-write.lock`（mkdir+pid 原语与 `hourly_update.sh::acquire_write_lock`
-  完全一致：同路径、同陈旧锁清理、同 LOCK_WAIT 等待上限语义）；获取失败（含等待超时）
-  → 任务拒绝启动并提示「调度器正在写入」，禁止排队绕锁。**不做「启动前只查一次」的
-  TOCTOU 检查**——持锁窗口覆盖子进程整个生命周期。
+- **互斥类别（写）全局同时只允许 1 个任务**，且按任务类型持有
+  `var/run/update-write.lock`（M2 实现细化）：
+  - **Python 任务**（脚本自身不持锁）：TaskManager 运行**全程**持有该锁，mkdir+pid
+    原语与 `hourly_update.sh::acquire_write_lock` 完全一致（同路径、同陈旧锁清理、
+    同「等待上限后失败」语义；等待上限取 UI 侧较短值 `CHRONOFORGE_UI_LOCK_WAIT_S`
+    默认 10s，避免 HTTP 请求长阻塞），写锁在 `POST /api/tasks` 内同步获取，
+    冲突直接 409；
+  - **shell 包装任务**（data_daily/data_run）：`hourly_update.sh` 自身获取同一把锁
+    （hourly_update.sh:299/:396），TaskManager 仅启动前检查占用并拒绝，不与子进程
+    重复持锁——否则 shell 会等待 300s 后超时失败；
+  - 写类别另以服务端内存写槽全局串行（同一进程内 UI 任务互斥）。
+  **不做「启动前只查一次」的 TOCTOU 检查**——Python 任务的持锁窗口覆盖子进程整个
+  生命周期。
   `var/run/hourly-update.lock`（loop 单例）仅展示为提示信息，不阻断（loop 常驻属正常态）。
 - 子进程工作目录 = 项目根；`uv run` 执行；透传 `HTTP(S)_PROXY` 与 `.env`。
 - 超时上限按任务配置（fdam_card 15 分钟、daily 20 分钟、其余默认 10 分钟）；链路任务
