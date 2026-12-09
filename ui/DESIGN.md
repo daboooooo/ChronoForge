@@ -138,6 +138,7 @@ ui/
 | `report_fdam` | `scripts/generate_fdam_html.py` | 写 · 互斥 | FDAM HTML 再生成 |
 | `report_fdam_card` | `scripts/fdam_attention.py` | 写 · 互斥 | FDAM 计算卡（耗时数分钟） |
 | `data_due` | `scripts/backfill_datasets.py --due-only --window-seconds 21600` | 写 · 互斥 | 到期数据刷新；运行全程由 TaskManager 持有 update-write.lock（§6，防与调度器并发写） |
+| `data_backfill` | `scripts/backfill_datasets.py [--entities ×n] [--sources ×n]` | 写 · 互斥 | 指定范围回填（P5「补齐」预填 entities=注册表 entity_id） |
 | `data_daily` | `scripts/hourly_update.sh daily` | 写 · 互斥 | 每日批次 + 日报（自带超时与状态文件） |
 | `data_run` | `scripts/hourly_update.sh run` | 写 · 互斥 | 手动全量一轮 + 日报 |
 | `viz_refresh` | `uv run python visualization/export_data.py` | 写 · 互斥 | 刷新可视化站点数据（直接调导出脚本；不调 refresh.sh 以免打开浏览器） |
@@ -179,7 +180,7 @@ ui/
 |---|---|---|
 | `GET /api/health` | `{ok, locks:{write,loop}, version}` | var/run 锁目录 |
 | `GET /api/overview` | 最近批次状态（`daily_update.json`）、最近 run_log 10 条、报告计数（按类）、任务运行中标记、可视化 as-of | var/、meta/、reports/ |
-| `GET /api/datasets` | canonical 分组统计（实体/行数/时间范围/dataset_id） | views 层 DuckDB **in-memory** 直扫 canonical parquet + 注册表（口径同 dataset_stats.py；不解析其文本快照，也避免触碰 meta/query.duckdb catalog 跨进程锁）；内存缓存 60s |
+| `GET /api/datasets` | canonical 分组统计（实体/interval/行数/时间范围/dataset_id） | views 层 DuckDB **in-memory** 直扫 canonical parquet + 注册表（不解析 dataset_stats.py 文本快照、不触碰 meta/query.duckdb catalog）；两级 dataset 关联**直接复用 dataset_stats.py::match_datasets**（importlib 加载）；按类型缓存 TTL 600s（实测单类型直扫 <2s，保守取 600s）+ `refresh=1` 强制重扫 |
 | `GET /api/reports` | 分类报告索引（title/路径/mtime/size） | 复用 `generate_report.py::scan_reports` 同款 glob |
 | `GET /api/kline/runs` | run 列表（run_id/generated_at/ok·skipped·error 计数） | `reports/kline_analysis/*/manifest.json` |
 | `GET /api/kline/datasets?run_id=` | 该 run 数据集清单（key/symbol/source/timeframe/summary） | `datasets/*.json` 顶层 `dataset`+`summary` |
@@ -310,3 +311,17 @@ queued → running → success │ failed │ timeout │ cancelled
 | 端口/主机硬编码 | L-5 | §5 run.sh、§9.1 |
 
 修订后 H/M 卡控项全部闭环，L 级随实现吸收 → 状态转为 **READY（可进入 M1 实施）**。
+
+---
+
+## 13. 实施补记（M1–M4）
+
+实施中的口径细化与实测结论（均已落代码注释）：
+
+| 项 | 说明 |
+|---|---|
+| 写锁持有方式（M2） | Python 任务由 TaskManager 全程持锁；shell 包装任务（daily/run）由 hourly_update.sh 自身持锁，TaskManager 仅启动前检查——避免与 shell 的 300s 等待互踩（§6） |
+| K线周期口径（M3） | 个别 run 的 dataset json `timeframe` 标注与实际分析数据不一致（*1d* json 实际含 4h bars）；bars 查询的 interval 从 series 时间戳中位数间距推断，保证指标/形态叠层与蜡烛同口径 |
+| 数据集缓存 TTL（M4） | DuckDB in-memory 直扫实测单类型 <2s（远快于 dataset_stats.py 的 pyarrow 逐文件 ~30s），TTL 取 600s + `refresh=1` 手动重扫 |
+| 数据集两级关联（M4） | 直接复用 dataset_stats.py::match_datasets（importlib 加载，单实例缓存）：OHLCV 分区实体（如 `CCXT-BINANCE:BTCUSDT:SPOT`）与注册表 entity_id（如 `BTCUSDT`）需标识符分段消歧，精确匹配仅覆盖 FLOW/NUMBER |
+| 静态托管（M4） | `/reports/`、`/viz/` 挂载需 `html=True` 才能在目录根自动服务 index.html（P6 iframe 依赖） |
