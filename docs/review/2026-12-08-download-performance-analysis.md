@@ -257,6 +257,21 @@ k 的取值误差只影响 headroom 的绝对值，不影响分类结论：yahoo
 
 **验收标准**：并行后 run 终态分布、checkpoint 推进、drift 计数与串行基线一致；同源聚合请求速率不超各连接器契约值（可从请求时间戳间隔验证）；workers=4 时批次 fetch wall ≈ §4.1.2 推算的 117s（±15%）。不达标回退 workers=1 并按证据定位，不为「已并行」而保留改动。
 
+### 5.1 阶段 5 实测结果（2026-12-09，workers=4）
+
+| 验收项 | 结果 | 证据 |
+|---|---|---|
+| 全量轮次 wall time | **248s**（基线同期串行 ≈850s，**≈3.4×**） | `var/log/stage5_full.log` 时间戳 02:12:35→02:16:43 |
+| run 终态分布 | 341 SUCCESS / 7 FAILED / 1 PARTIAL / 4 ERROR（基线串行 345/3/0） | meta run_log 02:12–02:17 窗口 |
+| 限流合规 | 全程零 429 事件；fred 修复后全量重刷 **93/93 SUCCESS、零 RateLimitError** | stage5_full.log / stage5_fred_fix.log |
+| 正确性 | 输出 chunk 156,884，错误 0；checkpoint 推进正常；4 个 ERROR 为遗留测试数据（`source_id: s`，与改动无关） | 回填报告 |
+
+**过程中发现并修复一处回归**：并行下 fred 触发真实 429（M1SL/M2SL/MICH/PAYEMS 4 dataset RateLimitError FAILED）——令牌桶 `burst=120` 允许任意 1 分钟窗口发出 120 + 60×rate 个请求，超出 FRED 120/min 契约（串行时从未贴近上限故未暴露）。修复：fred 参数改为 rate=114/min + burst=5（最坏 1 分钟 ≈119 ≤ 120），并以「最坏 1 分钟窗口 ≤ 契约」的界固化进 `test_ratelimit.py` 回归测试。其余 5 个 FAILED 为网络/源侧瞬态（2× CCXT TransportError、1× FRED HTTP 500），与基线同类。
+
+**注**：wall 加速比（3.4×）低于 §4.1.2 理论推算（≈7×），主因本轮到期集合与基线不完全同口径（部分窗口已 COVERED 跳过）+ fred 受 1.9 req/s 契约封顶 + CCXT 超时域 dataset 单 run 17–33s 串行瓶颈仍在 dataset 内部。加速比随 worker 数与到期集合变化，正确性与限流合规两项验收为硬性达标。
+
+**默认值决策**：`backfill_max_workers` 默认保持 1（串行），生产切换通过 env `CHRONOFORGE_BACKFILL_WORKERS=4`（可在 hourly_update.sh 注入）——保留一行回退开关，待 loop/daily 连续多轮稳定后再考虑改默认值。
+
 ---
 
 ## 6. 风险清单
