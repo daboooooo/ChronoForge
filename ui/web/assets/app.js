@@ -63,7 +63,7 @@ async function refreshFooter() {
     footEl.replaceChildren(
       `locks: write=${health.locks.write ? "held" : "free"} loop=${health.locks.loop ? "held" : "free"}`,
       h("br"),
-      `version ${health.version} · ${fmtTime(new Date().toISOString())}`,
+      `version ${health.version} · ${fmtTime(new Date().toISOString())} CST`,
       h("span", { class: "blink" }, ["▊"]),
     );
     document.getElementById("sub-logo").textContent =

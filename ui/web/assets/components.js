@@ -22,10 +22,47 @@ export function fmtBytes(n) {
   return String(n);
 }
 
-/** 展示原始时间字符串（口径不统一，M4 统一换算前不做时区转换） */
+/* ── 时区统一展示（DESIGN.md §9.8）：
+ * 所有时间一律转换为 Asia/Shanghai 显示；解析不了的口径如实显示原文。
+ * 已知口径（均按 UTC 语义解析）：
+ * - ISO 带 Z / ±hh:mm（manifest、daily_update.json、run_log.started_at）
+ * - ISO naive 无时区（run_log.ended_at / checkpoint_after / canonical 观测时间——
+ *   chronoforge 全库 naive=UTC，meta.py 用 datetime.now(UTC).replace(tzinfo=None)）
+ * - "YYYY-MM-DD HH:MM UTC"（visualization/data.json meta.generated_at） */
+const CST = "Asia/Shanghai";
+const _fmtFull = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: CST, year: "numeric", month: "2-digit", day: "2-digit",
+  hour: "2-digit", minute: "2-digit", hour12: false,
+});
+const _fmtDay = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: CST, month: "2-digit", day: "2-digit", hour12: false,
+});
+
+function _parseRaw(raw) {
+  const s = String(raw).trim();
+  if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(s)) {
+    const iso = s.replace(" ", "T");
+    const withTz = /(Z|[+-]\d{2}:?\d{2})$/.test(iso) ? iso : `${iso}Z`; // naive=UTC
+    const d = new Date(withTz);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  const m = s.match(/^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}) UTC$/);
+  if (m) return new Date(`${m[1].replace(" ", "T")}Z`);
+  return null;
+}
+
+/** Asia/Shanghai "YYYY-MM-DD HH:mm"；无法解析时返回原文 */
 export function fmtTime(raw) {
   if (!raw) return "—";
-  return String(raw).replace("T", " ").slice(0, 19);
+  const d = _parseRaw(raw);
+  return d ? _fmtFull.format(d).replace(/\//g, "-") : String(raw);
+}
+
+/** Asia/Shanghai "MM-DD HH:mm"（图表轴/紧凑场景）；无法解析时返回原文 */
+export function fmtDay(raw) {
+  if (!raw) return "—";
+  const d = _parseRaw(raw);
+  return d ? _fmtDay.format(d).replace(/\//g, "-") : String(raw);
 }
 
 export function statusSpan(status) {

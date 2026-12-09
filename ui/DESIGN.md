@@ -325,3 +325,4 @@ queued → running → success │ failed │ timeout │ cancelled
 | 数据集缓存 TTL（M4） | DuckDB in-memory 直扫实测单类型 <2s（远快于 dataset_stats.py 的 pyarrow 逐文件 ~30s），TTL 取 600s + `refresh=1` 手动重扫 |
 | 数据集两级关联（M4） | 直接复用 dataset_stats.py::match_datasets（importlib 加载，单实例缓存）：OHLCV 分区实体（如 `CCXT-BINANCE:BTCUSDT:SPOT`）与注册表 entity_id（如 `BTCUSDT`）需标识符分段消歧，精确匹配仅覆盖 FLOW/NUMBER |
 | 静态托管（M4） | `/reports/`、`/viz/` 挂载需 `html=True` 才能在目录根自动服务 index.html（P6 iframe 依赖） |
+| 时区统一展示（M4 后打磨） | §9.8 落地：前端展示层统一转换为 Asia/Shanghai（Intl formatter）；已知口径按 UTC 语义解析——ISO 带 Z/±tz、naive ISO（chronoforge 全库 naive=UTC，meta.py `datetime.now(UTC).replace(tzinfo=None)` 口径）、`… UTC` 文本；无法解析的口径如实显示原文不猜时区。覆盖总览/任务历史/报告中心/数据集/kline 图轴与标注/页脚；API 载荷仍返回原始字符串（证据不变形） |

@@ -3,7 +3,7 @@
  * 口径注意：interval 由后端按 series 间距推断（与形态/指标同口径），前端只做渲染 */
 
 import { api } from "../api.js";
-import { fmtTime, h, table } from "../components.js";
+import { fmtDay, fmtTime, h, table } from "../components.js";
 
 const DIR_COLOR = { long: "#4ade80", short: "#f87171", neutral: "#67e8f9" };
 const DIR_TEXT = { long: "▲ 看多", short: "▼ 看空", neutral: "● 中性" };
@@ -143,12 +143,30 @@ export async function render(root, params = {}) {
       textStyle: { color: "#5f7a5f", fontFamily: "Menlo, monospace", fontSize: 11 },
       grid: [{ left: 60, right: 60, top: 30, height: 300 }, { left: 60, right: 60, top: 352, height: 56 }],
       tooltip: {
-        trigger: "axis", axisPointer: { type: "cross" },
+        trigger: "axis", axisPointer: { type: "cross", label: { formatter: (p) =>
+          p.axisDimension === "x" ? fmtDay(p.value) : String(p.value) } },
         backgroundColor: "#0d130d", borderColor: "#1b2a1b", textStyle: { color: "#b8ccb8", fontSize: 11 },
+        formatter: (params) => {
+          if (!params.length) return "";
+          const t = fmtTime(params[0].axisValue);
+          const lines = [t];
+          for (const p of params) {
+            if (p.seriesType === "candlestick") {
+              const [o, c, l, hgh] = p.data;
+              lines.push(`O ${o}  C ${c}  L ${l}  H ${hgh}`);
+            } else if (p.seriesName === "volume") {
+              lines.push(`vol ${Number(p.data.value ?? p.data).toExponential(2)}`);
+            } else if (p.value && p.value[1] != null) {
+              lines.push(`${p.marker}${p.seriesName} ${p.value[1]}`);
+            }
+          }
+          return lines.join("<br/>");
+        },
       },
       axisPointer: { link: [{ xAxisIndex: "all" }] },
       xAxis: [
-        { type: "category", data: times, boundaryGap: true, axisLine: { lineStyle: { color: "#1b2a1b" } } },
+        { type: "category", data: times, boundaryGap: true, axisLine: { lineStyle: { color: "#1b2a1b" } },
+          axisLabel: { formatter: (v) => fmtDay(v) } },
         { type: "category", gridIndex: 1, data: times, axisLabel: { show: false }, axisTick: { show: false } },
       ],
       yAxis: [
@@ -187,13 +205,13 @@ export async function render(root, params = {}) {
         {
           name: "signals", type: "scatter", xAxisIndex: 0, yAxisIndex: 0, data: sigPts, z: 5,
           symbolSize: 9,
-          tooltip: { formatter: (p) => `${p.data.name}<br/>${p.data.value[0].slice(0, 16)} @ ${p.data.value[1]}` },
+          tooltip: { formatter: (p) => `${p.data.name}<br/>${fmtTime(p.data.value[0])} @ ${p.data.value[1]}` },
         },
         {
           name: "reversal", type: "scatter", xAxisIndex: 0, yAxisIndex: 0, z: 4,
           data: rev.map((r) => [r.time, r.pole]),
           symbol: "diamond", symbolSize: 5, itemStyle: { color: "#5f7a5f" },
-          tooltip: { formatter: (p) => `转折 ${p.data.value[0].slice(0, 16)} @ ${p.data.value[1]}` },
+          tooltip: { formatter: (p) => `转折 ${fmtTime(p.data.value[0])} @ ${p.data.value[1]}` },
         },
         {
           name: "volume", type: "bar", xAxisIndex: 1, yAxisIndex: 1,
@@ -208,7 +226,7 @@ export async function render(root, params = {}) {
     chips.replaceChildren(
       ...pats.slice(0, 24).map((p) =>
         h("span", { class: `chip ${p.direction}`, text:
-          `${DIR_TEXT[p.direction] ?? p.direction} ${p.type_label || p.type} ${p.start_time.slice(5, 10)}→${p.end_time.slice(5, 10)}` })),
+          `${DIR_TEXT[p.direction] ?? p.direction} ${p.type_label || p.type} ${fmtDay(p.start_time)}→${fmtDay(p.end_time)}` })),
       pats.length > 24 ? h("span", { class: "dim" }, [`… 共 ${pats.length} 个可见形态`]) : null,
     );
   }
