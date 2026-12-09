@@ -40,6 +40,10 @@ dev = [
 kline-accel = [
     "numba>=0.59",                # kline_analysis 可选 JIT 加速（缺省回退纯 Python）
 ]
+ui = [
+    "fastapi>=0.115,<1",          # ui/ 本地控制台后端（ui/DESIGN.md §4.1）
+    "uvicorn>=0.30,<1",           # ASGI server（127.0.0.1 单 worker）
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/chronoforge", "src/kline_analysis"]
