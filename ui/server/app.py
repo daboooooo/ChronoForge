@@ -1,27 +1,32 @@
-"""FastAPI 入口：只读 API + 静态托管 + 请求来源校验（M1）。
+"""FastAPI 入口：只读 API + 任务执行 + 静态托管 + 请求来源校验（M1/M2）。
 
 安全边界（ui/DESIGN.md §9）：
 - 仅由 run.sh 以 --host 127.0.0.1 --workers 1 启动，端口取 CHRONOFORGE_UI_PORT；
 - Host/Origin 校验：非本机主机名一律 403（127.0.0.1 绑定不能防浏览器侧 CSRF /
   DNS rebinding，故叠加应用层校验，审计 M-3）；
 - POST/PUT/DELETE 强制 `Content-Type: application/json` + 自定义头 `X-CF-UI: 1`
-  （触发 CORS 预检，天然拦截跨站表单/简单请求）；M1 无 POST 端点，校验先行落地，
-  M2 任务端点自动受保护。GET 不变。
+  （触发 CORS 预检，天然拦截跨站表单/简单请求）；任务端点自动受保护。GET 不变。
 """
 
 from __future__ import annotations
 
+import asyncio
+import json
 import os
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from fastapi import FastAPI, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
-from . import views
+from . import registry, views
+from .registry import ParamError
+from .tasks import LockBusy, TaskManager, TaskNotFound, WriteSlotBusy
 
 ROOT = Path(__file__).resolve().parents[2]
 UI_WEB = Path(__file__).resolve().parents[1] / "web"
@@ -29,7 +34,18 @@ UI_WEB = Path(__file__).resolve().parents[1] / "web"
 UI_PORT = int(os.environ.get("CHRONOFORGE_UI_PORT", "8501"))
 ALLOWED_HOSTNAMES = {"127.0.0.1", "localhost"}
 
-app = FastAPI(title="ChronoForge UI Console", docs_url=None, redoc_url=None, openapi_url=None)
+manager = TaskManager()
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    await manager.recover()  # 遗留任务标记 interrupted + 孤儿清理（§9.6）
+    yield
+    await manager.shutdown()
+
+
+app = FastAPI(title="ChronoForge UI Console", lifespan=lifespan,
+              docs_url=None, redoc_url=None, openapi_url=None)
 
 
 @app.middleware("http")
@@ -50,6 +66,33 @@ async def guard(
     return await call_next(request)
 
 
+class TaskStartRequest(BaseModel):
+    task_id: str
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
+@app.post("/api/tasks")
+async def api_start_task(body: TaskStartRequest) -> dict[str, Any]:
+    try:
+        run = await manager.start(body.task_id, body.params)
+    except ParamError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (LockBusy, WriteSlotBusy) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except TaskNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"task_run_id": run.id, **run.record()}
+
+
+@app.post("/api/tasks/{task_run_id}/cancel")
+async def api_cancel_task(task_run_id: str) -> dict[str, Any]:
+    try:
+        run = await manager.cancel(task_run_id)
+    except TaskNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return run.record()
+
+
 @app.get("/api/health")
 def api_health() -> dict[str, Any]:
     return views.health()
@@ -63,6 +106,57 @@ def api_overview() -> dict[str, Any]:
 @app.get("/api/reports")
 def api_reports() -> dict[str, Any]:
     return {"entries": views.scan_reports()}
+
+
+@app.get("/api/tasks")
+def api_task_list() -> dict[str, Any]:
+    return {"runs": manager.list_runs()}
+
+
+@app.get("/api/tasks/registry")
+def api_task_registry() -> dict[str, Any]:
+    return {"tasks": registry.public_specs()}
+
+
+@app.get("/api/tasks/{task_run_id}")
+def api_task_detail(task_run_id: str) -> dict[str, Any]:
+    try:
+        return manager.get(task_run_id).record()
+    except TaskNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/tasks/{task_run_id}/stream")
+async def api_task_stream(task_run_id: str) -> Response:
+    try:
+        run = manager.get(task_run_id)
+    except TaskNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+    run.subscribers.add(queue)
+
+    async def gen() -> AsyncIterator[str]:
+        try:
+            for line in list(run.log_lines):
+                yield f"data: {json.dumps({'type': 'log', 'line': line}, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'type': 'state', **run.record()}, ensure_ascii=False)}\n\n"
+            while True:
+                try:
+                    item = await asyncio.wait_for(queue.get(), timeout=15)
+                except TimeoutError:
+                    yield ": keepalive\n\n"
+                    continue
+                if item is None:
+                    break
+                yield f"data: {json.dumps(item, ensure_ascii=False)}\n\n"
+        finally:
+            run.subscribers.discard(queue)
+
+    return StreamingResponse(
+        gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 # 静态托管（只读）：报告产物 / 可视化站点 / 控制台前端
