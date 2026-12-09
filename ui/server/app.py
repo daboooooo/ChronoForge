@@ -24,7 +24,8 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import registry, views
+from . import kline, registry, views
+from .kline import KlineBadParam, KlineNotFound
 from .registry import ParamError
 from .tasks import LockBusy, TaskManager, TaskNotFound, WriteSlotBusy
 
@@ -106,6 +107,51 @@ def api_overview() -> dict[str, Any]:
 @app.get("/api/reports")
 def api_reports() -> dict[str, Any]:
     return {"entries": views.scan_reports()}
+
+
+@app.get("/api/kline/runs")
+def api_kline_runs() -> dict[str, Any]:
+    return {"runs": kline.runs()}
+
+
+@app.get("/api/kline/datasets")
+def api_kline_datasets(run_id: str) -> dict[str, Any]:
+    try:
+        return {"datasets": kline.datasets(run_id)}
+    except KlineBadParam as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except KlineNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/kline/patterns")
+def api_kline_patterns(run_id: str, key: str) -> dict[str, Any]:
+    try:
+        return kline.dataset_payload(run_id, key)
+    except KlineBadParam as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except KlineNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/kline/bars")
+def api_kline_bars(run_id: str, key: str, limit: int = 120) -> dict[str, Any]:
+    try:
+        return kline.bars(run_id, key, limit)
+    except KlineBadParam as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except KlineNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/kline/stats")
+def api_kline_stats(run_id: str) -> dict[str, Any]:
+    try:
+        return kline.stats(run_id)
+    except KlineBadParam as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except KlineNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @app.get("/api/tasks")

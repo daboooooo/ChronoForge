@@ -1,0 +1,294 @@
+/* P4 K线形态浏览器（M3）：ECharts 蜡烛 + EMA/Vegas 叠层 + 形态/信号/转折点标注
+ * 数据：/api/kline/runs|datasets|patterns|bars|stats（DESIGN.md §7.1，审计 L-4）
+ * 口径注意：interval 由后端按 series 间距推断（与形态/指标同口径），前端只做渲染 */
+
+import { api } from "../api.js";
+import { fmtTime, h, table } from "../components.js";
+
+const DIR_COLOR = { long: "#4ade80", short: "#f87171", neutral: "#67e8f9" };
+const DIR_TEXT = { long: "▲ 看多", short: "▼ 看空", neutral: "● 中性" };
+let chart = null;
+
+export async function render(root) {
+  let runs;
+  try {
+    runs = (await api.get("/api/kline/runs")).runs;
+  } catch (e) {
+    root.append(h("div", { class: "err", text: String(e) }));
+    return;
+  }
+  if (!runs.length) {
+    root.append(h("div", { class: "ph" }, ["暂无 kline_analysis run。先在任务中心运行「K线技术指标与形态分析报告」。"]));
+    return;
+  }
+
+  const selRun = h("select", {}, runs.map((r) =>
+    h("option", { value: r.run_id, text: `${r.run_id}（ok ${r.ok}/${r.ok + r.skipped}）` })));
+  const selDataset = h("select", {});
+  const selLimit = h("select", {}, [120, 250, 500].map((n) =>
+    h("option", { value: String(n), text: `↑ ${n} 根`, selected: n === 120 })));
+  const selDir = h("select", {}, ["全部", "long", "short", "neutral"].map((d) =>
+    h("option", { value: d, text: d === "全部" ? "全部方向" : DIR_TEXT[d] })));
+  const selType = h("select", { style: "max-width:180px" }, [h("option", { value: "", text: "全部形态" })]);
+  const info = h("span", { class: "st" });
+
+  const chartEl = h("div", { style: "height:440px" });
+  const chips = h("div", { style: "margin-top:6px" });
+  const sumBox = h("div", { class: "box" }, [h("h3", { text: "summary" })]);
+  const sigBox = h("div", { class: "box" }, [h("h3", { text: "signals" })]);
+  const structBox = h("div", { class: "box" }, [h("h3", { text: "structure" })]);
+  const statsBox = h("div", { class: "box", style: "margin-top:14px" }, [h("h3", { text: "本 run 形态统计（跨 symbol）" })]);
+
+  root.append(
+    h("div", { class: "hd" }, [
+      h("h1", { text: "kline · 形态浏览器" }), info,
+      h("span", { class: "sp" }),
+      h("button", { class: "rf", text: "refresh ⟳", onclick: () => rerender(root) }),
+    ]),
+    h("div", { class: "box", style: "display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px" }, [
+      selRun, selDataset, selLimit, selDir, selType,
+    ]),
+    h("div", { class: "grid", style: "grid-template-columns:2.6fr 1fr;align-items:start" }, [
+      h("div", { class: "box" }, [chartEl, chips]),
+      h("div", {}, [sumBox, sigBox, structBox]),
+    ]),
+    statsBox,
+  );
+
+  // ── 数据加载 ──
+  async function loadDatasets() {
+    const runId = selRun.value;
+    const ds = (await api.get(`/api/kline/datasets?run_id=${runId}`)).datasets;
+    selDataset.replaceChildren(...ds.map((d) =>
+      h("option", { value: d.key, text: `${d.symbol} · ${d.timeframe} · ${(d.summary.trend ?? "?")}` })));
+    info.replaceChildren(`${runId} · ${ds.length} 个数据集`);
+    if (ds.length) await loadAll();
+    else resetPane("该 run 无可用数据集（全部 skipped/error）");
+  }
+
+  function resetPane(msg) {
+    if (chart) chart.clear();
+    chartEl.replaceChildren(h("div", { class: "ph", text: msg }));
+    chips.replaceChildren();
+    sigBox.replaceChildren(h("h3", { text: "signals" }), h("div", { class: "empty", text: "—" }));
+    sumBox.replaceChildren(h("h3", { text: "summary" }), h("div", { class: "empty", text: "—" }));
+    structBox.replaceChildren(h("h3", { text: "structure" }), h("div", { class: "empty", text: "—" }));
+    statsBox.replaceChildren(h("h3", { text: "本 run 形态统计（跨 symbol）" }));
+  }
+
+  let payload = null; // patterns/signals/structure/summary
+  let barsData = null;
+
+  async function loadAll() {
+    const runId = selRun.value, key = selDataset.value;
+    const limit = selLimit.value;
+    payload = await api.get(`/api/kline/patterns?run_id=${runId}&key=${key}`);
+    try {
+      barsData = await api.get(`/api/kline/bars?run_id=${runId}&key=${key}&limit=${limit}`);
+    } catch (e) {
+      resetPane(`bars 获取失败：${e.message}`);
+      return;
+    }
+    // 形态类型过滤选项（按可见范围形态）
+    const types = [...new Set(payload.patterns.map((p) => p.type_label || p.type))];
+    selType.replaceChildren(h("option", { value: "", text: "全部形态" }),
+      ...types.map((t) => h("option", { value: t, text: t })));
+    renderChart();
+    renderSide();
+    loadStats(runId);
+  }
+
+  // ── 主图 ──
+  function visibleRange() {
+    const b = barsData.bars;
+    return [b[0]?.t, b[b.length - 1]?.t];
+  }
+
+  function filtered() {
+    const [t0] = visibleRange();
+    const dir = selDir.value, typ = selType.value;
+    const pats = payload.patterns.filter((p) =>
+      (p.end_time ?? "") >= t0
+      && (dir === "全部" || p.direction === dir)
+      && (!typ || (p.type_label || p.type) === typ));
+    const sigs = payload.signals.filter((s) =>
+      (dir === "全部" || s.direction === dir)
+      && (!typ || (s.pattern_label || s.pattern_type) === typ));
+    return { pats, sigs };
+  }
+
+  function renderChart() {
+    const bars = barsData.bars;
+    const ind = alignIndicators(barsData.indicators, bars);
+    const { pats, sigs } = filtered();
+    if (chart) chart.dispose();
+    chart = window.echarts.init(chartEl);
+    const times = bars.map((b) => b.t);
+    const rev = (payload.structure?.reversal_points ?? [])
+      .filter((r) => r.time >= times[0] && r.time <= times[times.length - 1]);
+    const sigPts = sigs.map((s) => ({
+      value: [s.time, s.entry_price ?? 0],
+      name: `${s.source_label || ""} · ${s.pattern_label || ""} · score ${Math.round(s.score ?? 0)}`,
+      dir: s.direction,
+      symbol: s.direction === "long" ? "triangle" : s.direction === "short" ? "arrow" : "circle",
+      symbolRotate: s.direction === "short" ? 180 : 0,
+      itemStyle: { color: DIR_COLOR[s.direction] ?? "#67e8f9" },
+    }));
+
+    chart.setOption({
+      backgroundColor: "#060a06",
+      textStyle: { color: "#5f7a5f", fontFamily: "Menlo, monospace", fontSize: 11 },
+      grid: [{ left: 60, right: 60, top: 30, height: 300 }, { left: 60, right: 60, top: 352, height: 56 }],
+      tooltip: {
+        trigger: "axis", axisPointer: { type: "cross" },
+        backgroundColor: "#0d130d", borderColor: "#1b2a1b", textStyle: { color: "#b8ccb8", fontSize: 11 },
+      },
+      axisPointer: { link: [{ xAxisIndex: "all" }] },
+      xAxis: [
+        { type: "category", data: times, boundaryGap: true, axisLine: { lineStyle: { color: "#1b2a1b" } } },
+        { type: "category", gridIndex: 1, data: times, axisLabel: { show: false }, axisTick: { show: false } },
+      ],
+      yAxis: [
+        { scale: true, splitLine: { lineStyle: { color: "#14210f" } } },
+        { gridIndex: 1, scale: true, axisLabel: { show: false }, splitLine: { show: false } },
+      ],
+      dataZoom: [
+        { type: "inside", xAxisIndex: [0, 1], start: 60, end: 100 },
+        { type: "slider", xAxisIndex: [0, 1], bottom: 2, height: 16, borderColor: "#1b2a1b" },
+      ],
+      series: [
+        {
+          name: "OHLC", type: "candlestick", data: bars.map((b) => [b.o, b.c, b.l, b.h]),
+          itemStyle: { color: "#4ade80", color0: "#f87171", borderColor: "#4ade80", borderColor0: "#f87171" },
+          markArea: {
+            silent: true,
+            data: pats.map((p) => [
+              { xAxis: p.start_time, itemStyle: { color: areaColor(p.direction) },
+                label: { show: true, position: "insideTop", fontSize: 9,
+                  color: DIR_COLOR[p.direction], formatter: `${p.type_label || p.type} ${Math.round(p.score * 100)}` } },
+              { xAxis: p.end_time },
+            ]),
+          },
+        },
+        line("EMA144", times, ind.ema_144, "#a78bfa"),
+        line("EMA169", times, ind.ema_169, "#e879f9"),
+        { name: "vegas_base", type: "line", data: times.map((t) => ind.vegas_lower?.[t] ?? null),
+          stack: "vegas", lineStyle: { opacity: 0 }, symbol: "none", silent: true, xAxisIndex: 0 },
+        { name: "vegas_band", type: "line", data: times.map((t) => {
+            const u = ind.vegas_upper?.[t], l = ind.vegas_lower?.[t];
+            return u != null && l != null ? +(u - l).toFixed(2) : null;
+          }),
+          stack: "vegas", lineStyle: { opacity: 0 }, areaStyle: { color: "#22d3ee18" },
+          symbol: "none", silent: true, xAxisIndex: 0 },
+        line("vegas_mid", times, ind.vegas_middle, "#22d3ee88"),
+        {
+          name: "signals", type: "scatter", xAxisIndex: 0, yAxisIndex: 0, data: sigPts, z: 5,
+          symbolSize: 9,
+          tooltip: { formatter: (p) => `${p.data.name}<br/>${p.data.value[0].slice(0, 16)} @ ${p.data.value[1]}` },
+        },
+        {
+          name: "reversal", type: "scatter", xAxisIndex: 0, yAxisIndex: 0, z: 4,
+          data: rev.map((r) => [r.time, r.pole]),
+          symbol: "diamond", symbolSize: 5, itemStyle: { color: "#5f7a5f" },
+          tooltip: { formatter: (p) => `转折 ${p.data.value[0].slice(0, 16)} @ ${p.data.value[1]}` },
+        },
+        {
+          name: "volume", type: "bar", xAxisIndex: 1, yAxisIndex: 1,
+          data: bars.map((b) => ({ value: b.v, itemStyle: { color: b.c >= b.o ? "#4ade8044" : "#f8717144" } })),
+        },
+      ],
+    });
+    renderChips(pats);
+  }
+
+  function renderChips(pats) {
+    chips.replaceChildren(
+      ...pats.slice(0, 24).map((p) =>
+        h("span", { class: `chip ${p.direction}`, text:
+          `${DIR_TEXT[p.direction] ?? p.direction} ${p.type_label || p.type} ${p.start_time.slice(5, 10)}→${p.end_time.slice(5, 10)}` })),
+      pats.length > 24 ? h("span", { class: "dim" }, [`… 共 ${pats.length} 个可见形态`]) : null,
+    );
+  }
+
+  // ── 侧栏 ──
+  function renderSide() {
+    const s = payload.summary ?? {};
+    const row = (k, v, cls) => h("tr", {}, [h("td", { class: "dim", text: k }), h("td", { class: cls ?? "", text: String(v ?? "—") })]);
+    sumBox.replaceChildren(h("h3", {}, ["summary ", h("span", { class: "cmd", text: `as-of run` })]), table([], [
+      row("趋势", s.trend), row("最近收盘", s.last_close), row("1d 涨跌", pct(s.change_1d_pct)),
+      row("20d 涨跌", pct(s.change_20d_pct)), row("ATR%", s.atr_pct != null ? s.atr_pct + "%" : null),
+      row("EMA 价差", s.ema_spread_pct != null ? s.ema_spread_pct + "%" : null),
+      row("bar_count", s.bar_count), row("last_bar", fmtTime(s.last_bar)),
+    ]));
+    const { sigs } = filtered();
+    sigBox.replaceChildren(h("h3", {}, [`signals · ${sigs.length}`]),
+      ...sigs.slice(-30).reverse().map((g) => h("div", { class: "sig" }, [
+        h("span", {}, [`${g.source_label || g.source} · ${g.pattern_label || g.pattern_type}`]),
+        h("span", { class: "t", style: `color:${DIR_COLOR[g.direction]}` },
+          [`${fmtTime(g.time).slice(0, 10)} · ${Math.round(g.score ?? 0)}`]),
+      ])),
+      !sigs.length ? h("div", { class: "empty" }, ["无（受筛选条件影响）"]) : null,
+    );
+    const st = payload.structure ?? {};
+    structBox.replaceChildren(h("h3", { text: "structure" }), table([], [
+      row("最新极性", st.last_pole_type), row("线段方向", st.last_segment_direction),
+      row("转折点（取最近40）", st.reversal_points?.length ?? 0),
+    ]));
+  }
+
+  async function loadStats(runId) {
+    const st = await api.get(`/api/kline/stats?run_id=${runId}`);
+    statsBox.replaceChildren(h("h3", {}, [
+      `本 run 形态统计（跨 symbol · ${st.scanned_datasets} 个数据集 · ${st.rows.length} 类）`,
+    ]), table(["形态", "方向", "次数", "最高分", "涉及 symbol"], st.rows.map((r) => h("tr", {}, [
+      h("td", { text: r.type_label }),
+      h("td", { style: `color:${DIR_COLOR[r.direction_label] ?? ""}`, text: r.direction_label }),
+      h("td", { class: "num", text: r.count }),
+      h("td", { class: "num", text: r.max_score }),
+      h("td", { class: "dim", text: r.symbols.slice(0, 4).join(" ") + (r.symbols.length > 4 ? ` …(${r.symbols.length})` : "") }),
+    ]))));
+  }
+
+  // ── 事件 ──
+  selRun.addEventListener("change", () => loadDatasets().catch((e) => resetPane(String(e))));
+  selDataset.addEventListener("change", () => loadAll().catch((e) => resetPane(String(e))));
+  selLimit.addEventListener("change", () => loadAll().catch((e) => resetPane(String(e))));
+  selDir.addEventListener("change", () => { renderChart(); renderSide(); });
+  selType.addEventListener("change", () => { renderChart(); renderSide(); });
+
+  await loadDatasets();
+}
+
+// ── 辅助 ──
+function alignIndicators(ind, bars) {
+  const out = { ema_144: {}, ema_169: {}, vegas_upper: {}, vegas_lower: {}, vegas_middle: {} };
+  const ts = ind.timestamps ?? [];
+  const put = (key, arr) => {
+    ts.forEach((t, i) => { if (arr?.[i] != null) out[key][t] = arr[i]; });
+  };
+  for (const k of Object.keys(out)) put(k, ind[k]);
+  return out;
+}
+
+function line(name, times, map, color) {
+  return {
+    name, type: "line", data: times.map((t) => map?.[t] ?? null), symbol: "none",
+    lineStyle: { width: 1.2, color }, itemStyle: { color }, xAxisIndex: 0,
+    tooltip: { show: false },
+  };
+}
+
+function areaColor(direction) {
+  return direction === "long" ? "#4ade8018" : direction === "short" ? "#f8717118" : "#67e8f912";
+}
+
+function pct(v) {
+  if (v == null) return null;
+  const n = Number(v);
+  return `${n > 0 ? "+" : ""}${n.toFixed(2)}%`;
+}
+
+async function rerender(root) {
+  root.replaceChildren();
+  try { await render(root); } catch (e) { root.append(h("div", { class: "err", text: String(e) })); }
+}

@@ -5,12 +5,13 @@ import { fmtTime, h } from "./components.js";
 import { render as renderOverview } from "./views/overview.js";
 import { render as renderReports } from "./views/reports.js";
 import { render as renderTasks } from "./views/tasks.js";
+import { render as renderKline } from "./views/kline.js";
 
 const NAV = [
   { key: "overview", label: "[1] status 总览", render: renderOverview },
   { key: "tasks", label: "[2] run 任务中心", render: renderTasks },
   { key: "reports", label: "[3] reports 报告中心", render: renderReports },
-  { key: "kline", label: "[4] kline K线形态", render: null, note: "M3 实现" },
+  { key: "kline", label: "[4] kline K线形态", render: renderKline },
   { key: "datasets", label: "[5] datasets 数据集", render: null, note: "M4 实现" },
 ];
 
