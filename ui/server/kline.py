@@ -243,6 +243,8 @@ def dataset_payload(run_id: str, key: str) -> dict[str, Any]:
             "last_pole_type": data.get("structure", {}).get("last_pole_type"),
             "last_segment_direction": data.get("structure", {}).get("last_segment_direction"),
             "reversal_points": (data.get("structure", {}).get("reversal_points") or [])[-40:],
+            "segments": data.get("structure", {}).get("segments") or [],
+            "envelopes": data.get("structure", {}).get("envelopes") or [],
         },
         "patterns": data.get("patterns", []),
         "signals": data.get("signals", []),

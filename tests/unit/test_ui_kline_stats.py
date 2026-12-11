@@ -46,3 +46,36 @@ def test_stats_reports_truncated_datasets(run_dir) -> None:
     assert out["truncated_datasets"] == ["AAA_1d"]
     assert out["scanned_datasets"] == 2
     assert out["rows"][0]["count"] == 6  # 截断标记只做提示，不改计数
+
+
+def test_dataset_payload_includes_segments_and_envelopes(run_dir) -> None:
+    """可选图层需求：payload.structure 必须透传 segments/envelopes（前端图层的数据源）。"""
+    payload = {
+        "dataset": {"symbol": "AAA", "canonical_entity": "E", "timeframe": "1d"},
+        "summary": {},
+        "structure": {
+            "last_pole_type": "high",
+            "reversal_points": [{"time": "2026-01-01T00:00:00+00:00", "pole": 1.0}],
+            "segments": [{
+                "start_index": 1, "end_index": 2,
+                "start_time": "2026-01-01T00:00:00+00:00",
+                "end_time": "2026-01-02T00:00:00+00:00",
+                "direction": "rising", "k": 1.0, "b": 2.0,
+            }],
+            "envelopes": [{
+                "start_index": 1, "end_index": 5,
+                "start_time": "2026-01-01T00:00:00+00:00",
+                "end_time": "2026-01-05T00:00:00+00:00",
+                "k": 0.5, "b": 3.0, "weight": 3,
+            }],
+        },
+        "patterns": [],
+        "signals": [],
+    }
+    (run_dir / "datasets" / "AAA_1d.json").write_text(json.dumps(payload), encoding="utf-8")
+    out = kl.dataset_payload("run_x", "AAA_1d")
+    assert len(out["structure"]["segments"]) == 1
+    assert out["structure"]["segments"][0]["direction"] == "rising"
+    assert len(out["structure"]["envelopes"]) == 1
+    assert out["structure"]["envelopes"][0]["weight"] == 3
+    assert out["structure"]["last_pole_type"] == "high"  # 既有字段不回归
