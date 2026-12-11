@@ -215,3 +215,47 @@ def test_vegas_multi_and_envelope_layers(page) -> None:
     )
     assert state["band2"] > 0, state
     assert state["envs"] == expected_env, (state, expected_env)
+
+
+def test_envelope_segment_toggle_buttons(page) -> None:
+    """需求变更：envelope/segment 为可选图层——按钮切换即时生效，segment 按 direction 着色。"""
+    runs = _get("/api/kline/runs")["runs"]
+    run_id = runs[0]["run_id"]
+    ds = _get(f"/api/kline/datasets?run_id={run_id}")["datasets"]
+    key = next((d["key"] for d in ds if "BTCUSDT" in d["key"]), ds[0]["key"])
+    payload = _get(f"/api/kline/patterns?run_id={run_id}&key={key}")
+    bars = _get(f"/api/kline/bars?run_id={run_id}&key={key}&limit=500")["bars"]  # 与图表窗口一致
+    t0, t1 = bars[0]["t"], bars[-1]["t"]
+    st = payload.get("structure") or {}
+    expected_env = sum(
+        1 for e in st.get("envelopes") or []
+        if e["end_time"] >= t0 and e["start_time"] <= t1
+    )
+    expected_seg = sum(
+        1 for s in st.get("segments") or []
+        if s["end_time"] >= t0 and s["start_time"] <= t1
+    )
+    _goto_kline(page)
+    page.select_option("#main select >> nth=1", key)
+    page.wait_for_timeout(2500)
+
+    def counts() -> dict:
+        return page.evaluate(
+            "() => { const el = [...document.querySelectorAll('#main div')]"
+            ".find(d => d.style && d.style.height === '440px');"
+            "const s = window.echarts.getInstanceByDom(el).getOption().series;"
+            "return { env: s.filter(x => x.name === 'envelope').length,"
+            " seg: s.filter(x => x.name === 'segment').length }; }"
+        )
+
+    assert counts() == {"env": expected_env, "seg": expected_seg}, counts()
+    page.locator("#main button", has_text="envelope").click()
+    page.wait_for_timeout(600)
+    assert counts()["env"] == 0, counts()
+    page.locator("#main button", has_text="segment").click()
+    page.wait_for_timeout(600)
+    assert counts() == {"env": 0, "seg": 0}, counts()
+    page.locator("#main button", has_text="envelope").click()
+    page.locator("#main button", has_text="segment").click()
+    page.wait_for_timeout(600)
+    assert counts() == {"env": expected_env, "seg": expected_seg}, counts()

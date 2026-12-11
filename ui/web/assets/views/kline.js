@@ -32,6 +32,28 @@ export async function render(root, params = {}) {
   const selType = h("select", { style: "max-width:180px" }, [h("option", { value: "", text: "全部形态" })]);
   const info = h("span", { class: "st" });
 
+  // 可选图层开关（默认开启；aria-pressed 同步状态供测试与无障碍使用）
+  let showEnvelope = true;
+  let showSegment = true;
+  const tglEnvelope = h("button", {
+    class: "rf", text: "envelope", "aria-pressed": "true", style: "padding:2px 10px",
+    onclick: () => {
+      showEnvelope = !showEnvelope;
+      tglEnvelope.setAttribute("aria-pressed", String(showEnvelope));
+      tglEnvelope.style.opacity = showEnvelope ? "1" : ".4";
+      if (payload && barsData) renderChart();
+    },
+  });
+  const tglSegment = h("button", {
+    class: "rf", text: "segment", "aria-pressed": "true", style: "padding:2px 10px",
+    onclick: () => {
+      showSegment = !showSegment;
+      tglSegment.setAttribute("aria-pressed", String(showSegment));
+      tglSegment.style.opacity = showSegment ? "1" : ".4";
+      if (payload && barsData) renderChart();
+    },
+  });
+
   const chartEl = h("div", { style: "height:440px" });
   const chips = h("div", { style: "margin-top:6px" });
   const sumBox = h("div", { class: "box" }, [h("h3", { text: "summary" })]);
@@ -46,7 +68,7 @@ export async function render(root, params = {}) {
       h("button", { class: "rf", text: "refresh ⟳", onclick: () => rerender(root) }),
     ]),
     h("div", { class: "box", style: "display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px" }, [
-      selRun, selDataset, selLimit, selDir, selType,
+      selRun, selDataset, selLimit, selDir, selType, tglEnvelope, tglSegment,
     ]),
     h("div", { class: "grid", style: "grid-template-columns:2.6fr 1fr;align-items:start" }, [
       h("div", { class: "box" }, [chartEl, chips]),
@@ -181,6 +203,21 @@ export async function render(root, params = {}) {
         }));
     }
 
+    function segmentSeries(pl, times) {
+      const t0 = times[0], t1 = times[times.length - 1];
+      return ((pl?.structure?.segments) ?? [])
+        .filter((s) => s.end_time >= t0 && s.start_time <= t1)
+        .map((s) => ({
+          name: "segment", type: "line", silent: true, z: 3, symbol: "none",
+          data: [
+            [s.start_time, +(s.k * s.start_index + s.b).toFixed(2)],
+            [s.end_time, +(s.k * s.end_index + s.b).toFixed(2)],
+          ],
+          lineStyle: { width: 1.5, type: "dashed",
+                       color: s.direction === "rising" ? "#4ade80aa" : "#f87171aa" },
+        }));
+    }
+
     chart.setOption({
       backgroundColor: "#060a06",
       textStyle: { color: "#5f7a5f", fontFamily: "Menlo, monospace", fontSize: 11 },
@@ -240,7 +277,8 @@ export async function render(root, params = {}) {
         ...vegasBand("vegas2x", "vegas_2x_upper", "vegas_2x_lower", "#a3e63518"),
         ...vegasBand("vegas4x", "vegas_4x_upper", "vegas_4x_lower", "#fb923c15"),
         line("vegas_mid", times, ind.vegas_middle, "#22d3ee88"),
-        ...envelopeSeries(payload, times),
+        ...(showEnvelope ? envelopeSeries(payload, times) : []),
+        ...(showSegment ? segmentSeries(payload, times) : []),
         {
           name: "signals", type: "scatter", xAxisIndex: 0, yAxisIndex: 0, data: sigPts, z: 5,
           symbolSize: 9,

@@ -242,7 +242,7 @@ queued → running → success │ failed │ timeout │ cancelled
 ### P4 K线形态浏览器（核心差异化页面）
 
 - 筛选区：run 下拉（默认最新，支持 `#/kline?run=&key=` 预选）、symbol 单选下拉、方向/形态类型过滤
-- 主区：ECharts 蜡烛图（canonical OHLCV 最近 N 根，interval 按 series 间距推断）+ EMA144/169 + Vegas 1x/2x/4x 通道带 + envelope 直线叠层
+- 主区：ECharts 蜡烛图（canonical OHLCV 最近 N 根，interval 按 series 间距推断）+ EMA144/169 + Vegas 1x/2x/4x 通道带 + envelope/segment 可选直线叠层（按钮切换，segment 按 direction 虚线着色）
 - 形态层：`patterns` 以 markArea 区间叠加（多空方向着色，区间标签显示类型与分数；点击交互暂未实现）
 - 侧栏：该 symbol 的 `summary`（趋势/涨跌幅/ATR%）、`signals` 列表、`structure`（最新 ZigZag 极性/包络）
 - 底部：形态统计表（跨 symbol 汇总当前 run 的 patterns 按 type 计数）
