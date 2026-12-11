@@ -195,15 +195,18 @@ def bars(run_id: str, key: str, limit: int = DEFAULT_BARS) -> dict[str, Any]:
 
 
 def stats(run_id: str) -> dict[str, Any]:
-    """跨 symbol 汇总当前 run 的 patterns（按 形态×方向 计数）。"""
+    """跨 symbol 汇总当前 run 的 patterns（按 形态×方向 计数），并标注 json 截断的数据集。"""
     run_dir = _run_dir(run_id)
     agg: dict[tuple[str, str, str], dict[str, Any]] = {}
     scanned = 0
+    truncated: list[str] = []
     for p in (run_dir / "datasets").glob("*.json"):
         data = _read_json(p)
         if data is None:
             continue
         scanned += 1
+        if data.get("patterns_truncated") or data.get("signals_truncated"):
+            truncated.append(p.stem)
         symbol = data.get("dataset", {}).get("symbol") or p.stem
         for pat in data.get("patterns", []):
             k = (pat.get("type_label") or pat.get("type") or "?",
@@ -225,7 +228,8 @@ def stats(run_id: str) -> dict[str, Any]:
         for k, v in agg.items()
     ]
     rows.sort(key=lambda r: r["count"], reverse=True)
-    return {"run_id": run_id, "scanned_datasets": scanned, "rows": rows}
+    return {"run_id": run_id, "scanned_datasets": scanned,
+            "truncated_datasets": sorted(truncated), "rows": rows}
 
 
 def dataset_payload(run_id: str, key: str) -> dict[str, Any]:

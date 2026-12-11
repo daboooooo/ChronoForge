@@ -257,10 +257,14 @@ export async function render(root, params = {}) {
     ]));
   }
 
-  async function loadStats(runId) {
+  async function loadStats(runId, seq) {
     const st = await api.get(`/api/kline/stats?run_id=${runId}`);
+    if (seq !== undefined && seq !== loadSeq) return;
+    const truncNote = st.truncated_datasets?.length
+      ? ` · ⚠ ${st.truncated_datasets.length} 个数据集 json 截断`
+      : "";
     statsBox.replaceChildren(h("h3", {}, [
-      `本 run 形态统计（跨 symbol · ${st.scanned_datasets} 个数据集 · ${st.rows.length} 类）`,
+      `本 run 形态统计（跨 symbol · ${st.scanned_datasets} 个数据集 · ${st.rows.length} 类）${truncNote}`,
     ]), table(["形态", "方向", "次数", "最高分", "涉及 symbol"], st.rows.map((r) => h("tr", {}, [
       h("td", { text: r.type_label }),
       h("td", { style: `color:${DIR_COLOR[r.direction_label] ?? ""}`, text: r.direction_label }),

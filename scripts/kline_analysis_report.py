@@ -79,7 +79,7 @@ DEFAULT_SERIES_BARS = 120
 DEFAULT_TOP_N = 20
 DEFAULT_TOP_SIGNALS = 30
 DEFAULT_TOP_PATTERNS = 30
-DEFAULT_MAX_JSON_ITEMS = 100
+DEFAULT_MAX_JSON_ITEMS = 300
 DEFAULT_ORDERS = (5, 9, 13)
 
 PATTERN_LABELS: dict[str, str] = {
@@ -938,6 +938,9 @@ def _build_payload(
         "warnings": warnings,
     }
 
+    patterns_capped = pattern_dicts[: args.max_json_items]
+    signals_capped = signal_dicts[: args.max_json_items]
+
     payload = {
         "schema_version": SCHEMA_VERSION,
         "run_id": run_id,
@@ -965,8 +968,10 @@ def _build_payload(
         "summary": summary,
         "indicators": indicators,
         "structure": structure,
-        "patterns": pattern_dicts[: args.max_json_items],
-        "signals": signal_dicts[: args.max_json_items],
+        "patterns": patterns_capped,
+        "signals": signals_capped,
+        "patterns_truncated": len(patterns) > len(patterns_capped),
+        "signals_truncated": len(signals) > len(signals_capped),
         "series": _series_for_report(result, args.series_bars),
     }
     return payload, patterns, signals, resolved_first_seen
