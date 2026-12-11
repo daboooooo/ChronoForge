@@ -68,7 +68,8 @@ def _result(n_bars: int = 600, n_patterns: int = 150,
     """在 Task 3 版本基础上扩展：vegas_multi 替身与 envelopes 数量（默认行为不变）。"""
     base = datetime(2026, 1, 1, tzinfo=UTC)
     bars = _FakeBars(
-        SimpleNamespace(timestamp=base - timedelta(days=n_bars - i))  # UTC-aware，同生产 loader 口径
+        # UTC-aware，同生产 loader 口径（naive 会在 stale_days 计算处 TypeError）
+        SimpleNamespace(timestamp=base - timedelta(days=n_bars - i))
         for i in range(n_bars)
     )
     vegas_multi = None

@@ -68,7 +68,8 @@ def test_tooltip_ohlc_matches_api(page) -> None:
     runs = _get("/api/kline/runs")["runs"]
     run_id = runs[0]["run_id"]
     key = _get(f"/api/kline/datasets?run_id={run_id}")["datasets"][0]["key"]
-    # 图表默认显示最近 500 根（Task 1）且初始 dataZoom 只显示后 40%，bars 窗口必须与图表一致才能同址比对
+    # 图表默认显示最近 500 根（Task 1），初始 dataZoom 只显示后 40%；
+    # bars 窗口必须与图表一致才能同址比对
     bars = _get(f"/api/kline/bars?run_id={run_id}&key={key}&limit=500")["bars"]
     _goto_kline(page)
     idx = len(bars) - 2
@@ -110,7 +111,7 @@ def test_signals_sidebar_matches_window(page) -> None:
     run_id = runs[0]["run_id"]
     key = _get(f"/api/kline/datasets?run_id={run_id}")["datasets"][0]["key"]
     payload = _get(f"/api/kline/patterns?run_id={run_id}&key={key}")
-    bars = _get(f"/api/kline/bars?run_id={run_id}&key={key}&limit=500")["bars"]  # 与图表默认窗口一致
+    bars = _get(f"/api/kline/bars?run_id={run_id}&key={key}&limit=500")["bars"]  # 与图表窗口一致
     t0 = bars[0]["t"] if bars else ""
     expected = sum(1 for s in payload["signals"] if (s.get("time") or "") >= t0)
     _goto_kline(page)
@@ -174,7 +175,8 @@ def test_rapid_dataset_switch_lands_on_last_selection(page) -> None:
     if len(ds) < 2:
         pytest.skip("数据集不足两个")
     key_b = ds[1]["key"]
-    bars_b = _get(f"/api/kline/bars?run_id={run_id}&key={key_b}&limit=500")["bars"]  # 与图表默认窗口一致
+    # 与图表默认窗口（500 根）一致才能同址比对
+    bars_b = _get(f"/api/kline/bars?run_id={run_id}&key={key_b}&limit=500")["bars"]
     _goto_kline(page)
     page.select_option("#main select >> nth=1", ds[0]["key"])
     page.select_option("#main select >> nth=1", key_b)  # 立即切第二个，制造在途竞态
