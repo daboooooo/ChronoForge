@@ -26,7 +26,7 @@ export async function render(root, params = {}) {
     h("option", { value: r.run_id, text: `${r.run_id}（ok ${r.ok}/${r.ok + r.skipped}）` })));
   const selDataset = h("select", {});
   const selLimit = h("select", {}, [120, 250, 500].map((n) =>
-    h("option", { value: String(n), text: `↑ ${n} 根`, selected: n === 120 })));
+    h("option", { value: String(n), text: `↑ ${n} 根`, selected: n === 500 })));
   const selDir = h("select", {}, ["全部", "long", "short", "neutral"].map((d) =>
     h("option", { value: d, text: d === "全部" ? "全部方向" : DIR_TEXT[d] })));
   const selType = h("select", { style: "max-width:180px" }, [h("option", { value: "", text: "全部形态" })]);

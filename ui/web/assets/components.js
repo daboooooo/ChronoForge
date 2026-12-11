@@ -6,7 +6,8 @@ export function h(tag, attrs = {}, children = []) {
     if (k === "class") el.className = v;
     else if (k === "text") el.textContent = v;
     else if (k.startsWith("on")) el.addEventListener(k.slice(2).toLowerCase(), v);
-    else el.setAttribute(k, v);
+    else if (v === false) continue; // 布尔属性 false = 不设置（selected/disabled/checked…）
+    else el.setAttribute(k, v === true ? "" : v); // 布尔属性 true = 空值属性
   }
   for (const c of [].concat(children)) {
     if (c == null) continue;
