@@ -185,10 +185,10 @@ ui/
 | `GET /api/kline/runs` | run 列表（run_id/generated_at/ok·skipped·error 计数） | `reports/kline_analysis/*/manifest.json` |
 | `GET /api/kline/datasets?run_id=` | 该 run 数据集清单（key/symbol/source/timeframe/summary） | `datasets/*.json` 顶层 `dataset`+`summary` |
 | `GET /api/kline/patterns?run_id=&key=` | patterns + signals 全量 | 对应 `datasets/<key>.json` |
-| `GET /api/kline/bars?key=&limit=` | 最近 N 根 OHLCV + 指标序列（合并 `series` 与 canonical parquet，前端画蜡烛） | `datasets/<key>.json` 提供映射（`dataset.dataset_id`/`canonical_entity`/`timeframe`）→ DuckDB **in-memory** 直扫 `data/canonical/OHLCV` 对应 `entity=/year=/month=` 分区（不依赖 meta/query.duckdb catalog） |
+| `GET /api/kline/bars?run_id=&key=&limit=` | 最近 N 根 OHLCV + 指标序列（合并 `series` 与 canonical parquet，前端画蜡烛） | `datasets/<key>.json` 提供映射（`dataset.dataset_id`/`canonical_entity`/`timeframe`）→ DuckDB **in-memory** 直扫 `data/canonical/OHLCV` 对应 `entity=/year=/month=` 分区（不依赖 meta/query.duckdb catalog） |
 | `GET /api/reports/latest-liquidity` | 最近一份日报 `.json` 关键读数 | `reports/daily_liquidity/*.json` |
 
-缓存策略：`datasets`、`reports`、`kline` 索引在内存缓存 60s；总览实时读。
+缓存策略：`datasets` 类型扫描缓存 600s + `refresh=1` 手动重扫；`reports`/`kline` 每次直读（本地文件，毫秒级）；总览实时读。
 
 ### 7.2 任务（POST / SSE）
 
@@ -241,9 +241,9 @@ queued → running → success │ failed │ timeout │ cancelled
 
 ### P4 K线形态浏览器（核心差异化页面）
 
-- 筛选区：run 下拉（默认最新）、symbol 多选搜索、方向/形态类型过滤
-- 主区：ECharts 蜡烛图（canonical OHLCV 最近 N 根）+ EMA144/169 + Vegas 通道叠层
-- 形态层：`patterns` 以标注点/区间叠加（多空方向着色，点击查看 score/时间/描述）
+- 筛选区：run 下拉（默认最新，支持 `#/kline?run=&key=` 预选）、symbol 单选下拉、方向/形态类型过滤
+- 主区：ECharts 蜡烛图（canonical OHLCV 最近 N 根，interval 按 series 间距推断）+ EMA144/169 + Vegas 1x/2x/4x 通道带 + envelope 直线叠层
+- 形态层：`patterns` 以 markArea 区间叠加（多空方向着色，区间标签显示类型与分数；点击交互暂未实现）
 - 侧栏：该 symbol 的 `summary`（趋势/涨跌幅/ATR%）、`signals` 列表、`structure`（最新 ZigZag 极性/包络）
 - 底部：形态统计表（跨 symbol 汇总当前 run 的 patterns 按 type 计数）
 
@@ -326,3 +326,4 @@ queued → running → success │ failed │ timeout │ cancelled
 | 数据集两级关联（M4） | 直接复用 dataset_stats.py::match_datasets（importlib 加载，单实例缓存）：OHLCV 分区实体（如 `CCXT-BINANCE:BTCUSDT:SPOT`）与注册表 entity_id（如 `BTCUSDT`）需标识符分段消歧，精确匹配仅覆盖 FLOW/NUMBER |
 | 静态托管（M4） | `/reports/`、`/viz/` 挂载需 `html=True` 才能在目录根自动服务 index.html（P6 iframe 依赖） |
 | 时区统一展示（M4 后打磨） | §9.8 落地：前端展示层统一转换为 Asia/Shanghai（Intl formatter）；已知口径按 UTC 语义解析——ISO 带 Z/±tz、naive ISO（chronoforge 全库 naive=UTC，meta.py `datetime.now(UTC).replace(tzinfo=None)` 口径）、`… UTC` 文本；无法解析的口径如实显示原文不猜时区。覆盖总览/任务历史/报告中心/数据集/kline 图轴与标注/页脚；API 载荷仍返回原始字符串（证据不变形） |
+| 形态浏览器审计修复（M4 后） | 2026-12-11 只读审计（docs/review/2026-12-11-kline-browser-audit.md，NOT READY）按 G-K1~G-K6 修复：h() 布尔属性、tooltip OHLC 五维解构、json 截断上限 300+显式标记、fetch_bars 按 interval 过滤（错标根因）、前端状态机；并按用户需求落地 series 1000 根 / 默认显示 500 根 / Vegas 1x·2x·4x 通道带 / envelopes 全保留直线图层；历史错标 run 保留，口径以新 run 为准 |
