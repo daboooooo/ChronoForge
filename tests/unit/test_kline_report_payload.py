@@ -57,19 +57,48 @@ def _pattern(i: int, n_bars: int) -> SimpleNamespace:
     )
 
 
-def _result(n_bars: int = 600, n_patterns: int = 150) -> SimpleNamespace:
+def _channel(n: int) -> SimpleNamespace:
+    vals = np.linspace(40000.0, 60000.0, n)
+    return SimpleNamespace(upper=vals + 500, lower=vals - 500, middle=vals,
+                           width=np.full(n, np.nan), state=[])
+
+
+def _result(n_bars: int = 600, n_patterns: int = 150,
+            with_vegas_multi: bool = False, n_envelopes: int = 0) -> SimpleNamespace:
+    """在 Task 3 版本基础上扩展：vegas_multi 替身与 envelopes 数量（默认行为不变）。"""
     base = datetime(2026, 1, 1, tzinfo=UTC)
     bars = _FakeBars(
         SimpleNamespace(timestamp=base - timedelta(days=n_bars - i))  # UTC-aware，同生产 loader 口径
         for i in range(n_bars)
     )
+    vegas_multi = None
+    if with_vegas_multi:
+        vegas_multi = SimpleNamespace(variants={
+            "0.5x": _channel(n_bars), "1x": _channel(n_bars),
+            "2x": _channel(n_bars), "4x": _channel(n_bars),
+        })
+    envelopes = [
+        SimpleNamespace(
+            start_point=SimpleNamespace(
+                index=100 + i * 10,
+                timestamp=base - timedelta(days=n_bars - (100 + i * 10)),  # 与 bars[i] 同口径
+            ),
+            end_point=SimpleNamespace(
+                index=200 + i * 10,
+                timestamp=base - timedelta(days=n_bars - (200 + i * 10)),
+            ),
+            k=1.0 + i, b=50000.0, weight=3, movable_distance=1.0,
+            breakout_pivot=None,
+        )
+        for i in range(n_envelopes)
+    ]
     ind = SimpleNamespace(
         ema_144=np.full(n_bars, np.nan),
         ema_169=np.full(n_bars, np.nan),
         atr_14_raw=np.full(n_bars, np.nan),
         atr_14=np.full(n_bars, np.nan),
         vegas=None,
-        vegas_multi=None,
+        vegas_multi=vegas_multi,
     )
     return SimpleNamespace(
         bars=bars,
@@ -78,7 +107,7 @@ def _result(n_bars: int = 600, n_patterns: int = 150) -> SimpleNamespace:
         signals=[],
         reversal_points=[],
         segments=[],
-        envelopes=[],
+        envelopes=envelopes,
     )
 
 
@@ -132,3 +161,23 @@ def test_payload_not_truncated_within_cap() -> None:
     assert len(payload["patterns"]) == 150
     assert payload["patterns_truncated"] is False
     assert payload["summary"]["pattern_count"] == 150
+
+
+def test_series_includes_vegas_multi_and_all_envelopes() -> None:
+    """需求变更 2026-12-11：series 输出 2x/4x 上下轨；envelopes 全保留（原 [-2:] 只剩 2 条）。"""
+    result = _result(with_vegas_multi=True, n_envelopes=3)
+    payload, _, _, _ = kr._build_payload(
+        record=_RECORD,
+        entity="CCXT-BINANCE:BTCUSDT:SPOT",
+        result=result,
+        args=_args(cap=300),
+        run_id="run_test",
+        generated_at=datetime(2026, 12, 11, tzinfo=UTC),
+        first_seen_map={},
+        first_seen_source="confirmation_delay",
+    )
+    s = payload["series"]
+    for key in ("vegas_2x_upper", "vegas_2x_lower", "vegas_4x_upper", "vegas_4x_lower"):
+        assert key in s, key
+        assert any(v is not None for v in s[key]), key
+    assert len(payload["structure"]["envelopes"]) == 3

@@ -75,7 +75,7 @@ DEFAULT_DATA_DIR = ROOT / "data"
 DEFAULT_OUTPUT_DIR = ROOT / "reports" / "kline_analysis"
 LIQUIDITY_REPORT_DIR = ROOT / "reports" / "daily_liquidity"
 DEFAULT_MIN_BARS = 200
-DEFAULT_SERIES_BARS = 120
+DEFAULT_SERIES_BARS = 1000
 DEFAULT_TOP_N = 20
 DEFAULT_TOP_SIGNALS = 30
 DEFAULT_TOP_PATTERNS = 30
@@ -546,6 +546,10 @@ def _series_for_report(result: Any, limit: int) -> dict[str, list[Any]]:
                 "vegas_upper",
                 "vegas_middle",
                 "vegas_lower",
+                "vegas_2x_upper",
+                "vegas_2x_lower",
+                "vegas_4x_upper",
+                "vegas_4x_lower",
                 "atr_14",
                 "volume",
             )
@@ -560,6 +564,9 @@ def _series_for_report(result: Any, limit: int) -> dict[str, list[Any]]:
     ema_169 = ind.ema_169 if ind is not None else np.full(n, np.nan)
     atr_14 = ind.atr_14_raw if ind is not None else np.full(n, np.nan)
     vegas = ind.vegas if ind is not None else None
+    multi = ind.vegas_multi if ind is not None else None
+    v2 = multi.variants.get("2x") if multi else None
+    v4 = multi.variants.get("4x") if multi else None
 
     return {
         "timestamps": [_iso(bars[i].timestamp) for i in indices],
@@ -569,6 +576,10 @@ def _series_for_report(result: Any, limit: int) -> dict[str, list[Any]]:
         "vegas_upper": [_safe_float(vegas.upper[i]) if vegas else None for i in indices],
         "vegas_middle": [_safe_float(vegas.middle[i]) if vegas else None for i in indices],
         "vegas_lower": [_safe_float(vegas.lower[i]) if vegas else None for i in indices],
+        "vegas_2x_upper": [_safe_float(v2.upper[i]) if v2 else None for i in indices],
+        "vegas_2x_lower": [_safe_float(v2.lower[i]) if v2 else None for i in indices],
+        "vegas_4x_upper": [_safe_float(v4.upper[i]) if v4 else None for i in indices],
+        "vegas_4x_lower": [_safe_float(v4.lower[i]) if v4 else None for i in indices],
         "atr_14": [_safe_float(atr_14[i]) for i in indices],
         "volume": [_safe_float(volumes[i]) for i in indices],
     }
@@ -634,7 +645,7 @@ def _indicators_snapshot(result: Any) -> dict[str, Any]:
 def _structure_snapshot(result: Any) -> dict[str, Any]:
     points = result.reversal_points[-6:]
     segments = result.segments[-3:]
-    envelopes = result.envelopes[-2:]
+    envelopes = list(result.envelopes)  # 需求变更：全保留，UI 按显示窗口过滤
 
     return {
         "last_pole_type": points[-1].pole_type.value if points else None,
