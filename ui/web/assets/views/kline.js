@@ -152,7 +152,7 @@ export async function render(root, params = {}) {
           const lines = [t];
           for (const p of params) {
             if (p.seriesType === "candlestick") {
-              const [o, c, l, hgh] = p.data;
+              const [, o, c, l, hgh] = p.value; // ECharts 内部布局 [xIndex, open, close, low, high]
               lines.push(`O ${o}  C ${c}  L ${l}  H ${hgh}`);
             } else if (p.seriesName === "volume") {
               lines.push(`vol ${Number(p.data.value ?? p.data).toExponential(2)}`);

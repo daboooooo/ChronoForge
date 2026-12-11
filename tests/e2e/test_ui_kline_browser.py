@@ -58,3 +58,34 @@ def test_default_limit_is_500(page) -> None:
         "[...document.querySelectorAll('#main select')[2].options]"
         ".filter(o => o.hasAttribute('selected')).length"
     ) == 1
+
+
+def test_tooltip_ohlc_matches_api(page) -> None:
+    """G-K2：tooltip 的 O/C/L/H 与 bars API 同索引数值一致（修复前 O=索引、L/H 错位）。"""
+    runs = _get("/api/kline/runs")["runs"]
+    run_id = runs[0]["run_id"]
+    key = _get(f"/api/kline/datasets?run_id={run_id}")["datasets"][0]["key"]
+    # 图表默认显示最近 500 根（Task 1）且初始 dataZoom 只显示后 40%，bars 窗口必须与图表一致才能同址比对
+    bars = _get(f"/api/kline/bars?run_id={run_id}&key={key}&limit=500")["bars"]
+    _goto_kline(page)
+    idx = len(bars) - 2
+    tip = page.evaluate(
+        """(idx) => {
+          const el = [...document.querySelectorAll('#main div')]
+            .find(d => d.style && d.style.height === '440px');
+          const inst = window.echarts.getInstanceByDom(el);
+          inst.dispatchAction({ type: 'showTip', seriesIndex: 0, dataIndex: idx });
+          const tip = [...el.querySelectorAll('div')]
+            .find(d => d.textContent.includes('O ') && d.textContent.includes('C '));
+          return tip ? tip.textContent : '';
+        }""",
+        idx,
+    )
+    m = re.search(r"O\s+([\d.]+)\s+C\s+([\d.]+)\s+L\s+([\d.]+)\s+H\s+([\d.]+)", tip)
+    assert m, f"tooltip 无法解析: {tip!r}"
+    o, c, low, high = (float(x) for x in m.groups())
+    b = bars[idx]
+    assert o == pytest.approx(b["o"], abs=1e-6)
+    assert c == pytest.approx(b["c"], abs=1e-6)
+    assert low == pytest.approx(b["l"], abs=1e-6)
+    assert high == pytest.approx(b["h"], abs=1e-6)
