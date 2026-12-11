@@ -462,10 +462,10 @@ class LocalOHLCVSource:
             SELECT event_time AS timestamp, open, high, low, close, volume,
                    ingest_timestamp
             FROM read_parquet(?, hive_partitioning=1)
-            WHERE event_time >= ? AND event_time < ?
+            WHERE interval = ? AND event_time >= ? AND event_time < ?
             ORDER BY event_time
             """,
-            [self._glob, _naive_utc(start), _naive_utc(end)],
+            [self._glob, timeframe.value, _naive_utc(start), _naive_utc(end)],
         ).fetchdf()
         if df.empty:
             return BarArray.from_bars([])

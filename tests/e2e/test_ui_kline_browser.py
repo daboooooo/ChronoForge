@@ -89,3 +89,13 @@ def test_tooltip_ohlc_matches_api(page) -> None:
     assert c == pytest.approx(b["c"], abs=1e-6)
     assert low == pytest.approx(b["l"], abs=1e-6)
     assert high == pytest.approx(b["h"], abs=1e-6)
+
+
+def test_interval_mismatch_warns_on_legacy_run(page) -> None:
+    """G-K4：历史错标 run 浏览时 info 显示真实周期（标注 1d，实际 4h）。"""
+    runs = _get("/api/kline/runs")["runs"]
+    if not any(r["run_id"] == "20261209T145236Z" for r in runs):
+        pytest.skip("历史错标 run 已清理")
+    _goto_kline(page, "?run=20261209T145236Z&key=CCXT_BTCUSDT_SPOT_OHLCV_1d")
+    info = page.evaluate("document.querySelector('#main .st')?.textContent ?? ''")
+    assert "实际 4h" in info, info

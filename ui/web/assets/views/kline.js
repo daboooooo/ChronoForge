@@ -92,6 +92,9 @@ export async function render(root, params = {}) {
       resetPane(`bars 获取失败：${e.message}`);
       return;
     }
+    if (payload.dataset?.timeframe && barsData.interval !== payload.dataset.timeframe) {
+      info.replaceChildren(`${runId} · ${selDataset.options.length} 个数据集 · ⚠ 标注 ${payload.dataset.timeframe}，实际 ${barsData.interval}`);
+    }
     // 形态类型过滤选项（按可见范围形态）
     const types = [...new Set(payload.patterns.map((p) => p.type_label || p.type))];
     selType.replaceChildren(h("option", { value: "", text: "全部形态" }),
