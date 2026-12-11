@@ -154,6 +154,33 @@ export async function render(root, params = {}) {
       itemStyle: { color: DIR_COLOR[s.direction] ?? "#67e8f9" },
     }));
 
+    function vegasBand(stack, keyU, keyL, color) {
+      return [
+        { name: `${stack}_base`, type: "line", data: times.map((t) => ind[keyL]?.[t] ?? null),
+          stack, lineStyle: { opacity: 0 }, symbol: "none", silent: true, xAxisIndex: 0 },
+        { name: `${stack}_band`, type: "line", data: times.map((t) => {
+            const u = ind[keyU]?.[t], l = ind[keyL]?.[t];
+            return u != null && l != null ? +(u - l).toFixed(2) : null;
+          }),
+          stack, lineStyle: { opacity: 0 }, areaStyle: { color },
+          symbol: "none", silent: true, xAxisIndex: 0 },
+      ];
+    }
+
+    function envelopeSeries(pl, times) {
+      const t0 = times[0], t1 = times[times.length - 1];
+      return ((pl?.structure?.envelopes) ?? [])
+        .filter((e) => e.end_time >= t0 && e.start_time <= t1)
+        .map((e) => ({
+          name: "envelope", type: "line", silent: true, z: 3, symbol: "none",
+          data: [
+            [e.start_time, +(e.k * e.start_index + e.b).toFixed(2)],
+            [e.end_time, +(e.k * e.end_index + e.b).toFixed(2)],
+          ],
+          lineStyle: { width: Math.min(1 + (e.weight ?? 1) * 0.5, 3), color: "#f8717166" },
+        }));
+    }
+
     chart.setOption({
       backgroundColor: "#060a06",
       textStyle: { color: "#5f7a5f", fontFamily: "Menlo, monospace", fontSize: 11 },
@@ -209,15 +236,11 @@ export async function render(root, params = {}) {
         },
         line("EMA144", times, ind.ema_144, "#a78bfa"),
         line("EMA169", times, ind.ema_169, "#e879f9"),
-        { name: "vegas_base", type: "line", data: times.map((t) => ind.vegas_lower?.[t] ?? null),
-          stack: "vegas", lineStyle: { opacity: 0 }, symbol: "none", silent: true, xAxisIndex: 0 },
-        { name: "vegas_band", type: "line", data: times.map((t) => {
-            const u = ind.vegas_upper?.[t], l = ind.vegas_lower?.[t];
-            return u != null && l != null ? +(u - l).toFixed(2) : null;
-          }),
-          stack: "vegas", lineStyle: { opacity: 0 }, areaStyle: { color: "#22d3ee18" },
-          symbol: "none", silent: true, xAxisIndex: 0 },
+        ...vegasBand("vegas", "vegas_upper", "vegas_lower", "#22d3ee18"),
+        ...vegasBand("vegas2x", "vegas_2x_upper", "vegas_2x_lower", "#a3e63518"),
+        ...vegasBand("vegas4x", "vegas_4x_upper", "vegas_4x_lower", "#fb923c15"),
         line("vegas_mid", times, ind.vegas_middle, "#22d3ee88"),
+        ...envelopeSeries(payload, times),
         {
           name: "signals", type: "scatter", xAxisIndex: 0, yAxisIndex: 0, data: sigPts, z: 5,
           symbolSize: 9,
@@ -302,7 +325,8 @@ export async function render(root, params = {}) {
 
 // ── 辅助 ──
 function alignIndicators(ind, bars) {
-  const out = { ema_144: {}, ema_169: {}, vegas_upper: {}, vegas_lower: {}, vegas_middle: {} };
+  const out = { ema_144: {}, ema_169: {}, vegas_upper: {}, vegas_lower: {}, vegas_middle: {},
+    vegas_2x_upper: {}, vegas_2x_lower: {}, vegas_4x_upper: {}, vegas_4x_lower: {} };
   const ts = ind.timestamps ?? [];
   const put = (key, arr) => {
     ts.forEach((t, i) => { if (arr?.[i] != null) out[key][t] = arr[i]; });

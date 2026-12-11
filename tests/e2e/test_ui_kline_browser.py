@@ -185,3 +185,31 @@ def test_rapid_dataset_switch_lands_on_last_selection(page) -> None:
         "return window.echarts.getInstanceByDom(el).getOption().xAxis[0].data[0]; }"
     )
     assert first_cat == bars_b[0]["t"], (first_cat, bars_b[0]["t"])
+
+
+def test_vegas_multi_and_envelope_layers(page) -> None:
+    """需求变更：2x/4x 通道带渲染，envelope 直线数 == 窗口内 envelopes 数。"""
+    runs = _get("/api/kline/runs")["runs"]
+    run_id = runs[0]["run_id"]
+    ds = _get(f"/api/kline/datasets?run_id={run_id}")["datasets"]
+    key = next((d["key"] for d in ds if "BTCUSDT" in d["key"]), ds[0]["key"])
+    bars = _get(f"/api/kline/bars?run_id={run_id}&key={key}&limit=500")
+    if "vegas_2x_upper" not in (bars.get("indicators") or {}):
+        pytest.skip("最新 run 无 vegas_multi series（重跑 report_kline 后再运行）")
+    payload = _get(f"/api/kline/patterns?run_id={run_id}&key={key}")
+    envs = (payload.get("structure") or {}).get("envelopes") or []
+    t0, t1 = bars["bars"][0]["t"], bars["bars"][-1]["t"]
+    expected_env = sum(1 for e in envs if e["end_time"] >= t0 and e["start_time"] <= t1)
+    _goto_kline(page)
+    page.select_option("#main select >> nth=1", key)
+    page.wait_for_timeout(2500)
+    state = page.evaluate(
+        "() => { const el = [...document.querySelectorAll('#main div')]"
+        ".find(d => d.style && d.style.height === '440px');"
+        "const s = window.echarts.getInstanceByDom(el).getOption().series;"
+        "const b2 = s.find(x => x.name === 'vegas2x_band');"
+        "return { band2: b2 ? b2.data.filter(v => v != null).length : -1,"
+        " envs: s.filter(x => x.name === 'envelope').length }; }"
+    )
+    assert state["band2"] > 0, state
+    assert state["envs"] == expected_env, (state, expected_env)
