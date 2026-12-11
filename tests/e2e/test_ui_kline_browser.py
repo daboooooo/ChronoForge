@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 import urllib.request
 
 import pytest
@@ -41,7 +42,9 @@ def page():
 
 
 def _goto_kline(page, query: str = "") -> None:
-    page.goto(f"{BASE}/#/kline{query}", wait_until="networkidle")
+    # hash 带参数时 route() 会 replaceState 清掉 query（app.js），module 级共享 page 的
+    # 下一次同 hash goto 将不再触发导航、停留在上一用例的视图；cache-buster 强制真实加载。
+    page.goto(f"{BASE}/?_={time.time_ns()}#/kline{query}", wait_until="networkidle")
     page.wait_for_timeout(3000)
 
 
@@ -99,3 +102,86 @@ def test_interval_mismatch_warns_on_legacy_run(page) -> None:
     _goto_kline(page, "?run=20261209T145236Z&key=CCXT_BTCUSDT_SPOT_OHLCV_1d")
     info = page.evaluate("document.querySelector('#main .st')?.textContent ?? ''")
     assert "实际 4h" in info, info
+
+
+def test_signals_sidebar_matches_window(page) -> None:
+    """M-1：侧栏 signals 计数 == 时间窗内信号数（修复前计入窗外旧信号）。"""
+    runs = _get("/api/kline/runs")["runs"]
+    run_id = runs[0]["run_id"]
+    key = _get(f"/api/kline/datasets?run_id={run_id}")["datasets"][0]["key"]
+    payload = _get(f"/api/kline/patterns?run_id={run_id}&key={key}")
+    bars = _get(f"/api/kline/bars?run_id={run_id}&key={key}&limit=500")["bars"]  # 与图表默认窗口一致
+    t0 = bars[0]["t"] if bars else ""
+    expected = sum(1 for s in payload["signals"] if (s.get("time") or "") >= t0)
+    _goto_kline(page)
+    side = page.evaluate(
+        "() => [...document.querySelectorAll('h3')]"
+        ".find(h => h.textContent.startsWith('signals'))?.textContent ?? ''"
+    )
+    assert side == f"signals · {expected}", side
+
+
+def test_empty_run_dir_change_keeps_pane_cleared(page) -> None:
+    """M-2：空 run 下切方向过滤器不得用上一个数据集重建图表（修复前复活 9 series）。"""
+    runs = _get("/api/kline/runs")["runs"]
+    empty = [r["run_id"] for r in runs if r.get("dataset_count") == 0]
+    if not empty:
+        pytest.skip("当前无空数据集 run")
+    _goto_kline(page)
+    page.select_option("#main select >> nth=0", empty[0])
+    page.wait_for_timeout(2000)
+
+    def count() -> int:
+        return page.evaluate(
+            "() => { const el = [...document.querySelectorAll('#main div')]"
+            ".find(d => d.style && d.style.height === '440px');"
+            "const s = window.echarts.getInstanceByDom(el).getOption().series;"
+            "return (s || []).length; }"
+        )
+
+    assert count() == 0
+    page.select_option("#main select >> nth=3", "short")
+    page.wait_for_timeout(600)
+    assert count() == 0
+
+
+def test_preselect_run_and_key(page) -> None:
+    """M-3：#/kline?run=X&key=Y 先切 run 再载该 run 的数据集（修复前跨 run 错配）。"""
+    runs = _get("/api/kline/runs")["runs"]
+    if len(runs) < 2:
+        pytest.skip("可用 run 不足两个")
+    second = runs[1]["run_id"]
+    ds2 = _get(f"/api/kline/datasets?run_id={second}")["datasets"]
+    if not ds2:
+        pytest.skip("第二个 run 无数据集")
+    key = ds2[0]["key"]
+    _goto_kline(page, f"?run={second}&key={key}")
+    state = page.evaluate(
+        "() => ({ run: document.querySelectorAll('#main select')[0].value,"
+        " key: document.querySelectorAll('#main select')[1].value,"
+        " info: document.querySelector('#main .st')?.textContent ?? '' })"
+    )
+    assert state["run"] == second, state
+    assert state["key"] == key, state
+    assert second in state["info"], state
+
+
+def test_rapid_dataset_switch_lands_on_last_selection(page) -> None:
+    """M-4：快速连续切换后图表落在最后一次选择（请求令牌防竞态）。"""
+    runs = _get("/api/kline/runs")["runs"]
+    run_id = runs[0]["run_id"]
+    ds = _get(f"/api/kline/datasets?run_id={run_id}")["datasets"]
+    if len(ds) < 2:
+        pytest.skip("数据集不足两个")
+    key_b = ds[1]["key"]
+    bars_b = _get(f"/api/kline/bars?run_id={run_id}&key={key_b}&limit=500")["bars"]  # 与图表默认窗口一致
+    _goto_kline(page)
+    page.select_option("#main select >> nth=1", ds[0]["key"])
+    page.select_option("#main select >> nth=1", key_b)  # 立即切第二个，制造在途竞态
+    page.wait_for_timeout(3000)
+    first_cat = page.evaluate(
+        "() => { const el = [...document.querySelectorAll('#main div')]"
+        ".find(d => d.style && d.style.height === '440px');"
+        "return window.echarts.getInstanceByDom(el).getOption().xAxis[0].data[0]; }"
+    )
+    assert first_cat == bars_b[0]["t"], (first_cat, bars_b[0]["t"])

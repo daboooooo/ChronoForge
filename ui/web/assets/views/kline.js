@@ -57,19 +57,22 @@ export async function render(root, params = {}) {
 
   // ── 数据加载 ──
   async function loadDatasets() {
+    if (params.run && [...selRun.options].some((o) => o.value === params.run)) {
+      selRun.value = params.run; // 先切 run，再加载该 run 的数据集
+    }
     const runId = selRun.value;
     const ds = (await api.get(`/api/kline/datasets?run_id=${runId}`)).datasets;
     selDataset.replaceChildren(...ds.map((d) =>
       h("option", { value: d.key, text: `${d.symbol} · ${d.timeframe} · ${(d.summary.trend ?? "?")}` })));
     info.replaceChildren(`${runId} · ${ds.length} 个数据集`);
-    // 跨视图预选（#/kline?run=X&key=Y）
-    if (params.run && [...selRun.options].some((o) => o.value === params.run)) selRun.value = params.run;
     if (params.key && [...selDataset.options].some((o) => o.value === params.key)) selDataset.value = params.key;
     if (selDataset.options.length) await loadAll();
     else resetPane("该 run 无可用数据集（全部 skipped/error）");
   }
 
   function resetPane(msg) {
+    payload = null; // 空态必须连同数据一起清，否则 dir/type 过滤守卫失效（M-2 复活旧图）
+    barsData = null;
     if (chart) chart.clear();
     chartEl.replaceChildren(h("div", { class: "ph", text: msg }));
     chips.replaceChildren();
@@ -82,26 +85,35 @@ export async function render(root, params = {}) {
   let payload = null; // patterns/signals/structure/summary
   let barsData = null;
 
+  let loadSeq = 0;
   async function loadAll() {
-    const runId = selRun.value, key = selDataset.value;
-    const limit = selLimit.value;
-    payload = await api.get(`/api/kline/patterns?run_id=${runId}&key=${key}`);
+    const seq = ++loadSeq;
+    const runId = selRun.value, key = selDataset.value, limit = selLimit.value;
+    const pl = await api.get(`/api/kline/patterns?run_id=${runId}&key=${key}`);
+    if (seq !== loadSeq) return;
+    let bd;
     try {
-      barsData = await api.get(`/api/kline/bars?run_id=${runId}&key=${key}&limit=${limit}`);
+      bd = await api.get(`/api/kline/bars?run_id=${runId}&key=${key}&limit=${limit}`);
     } catch (e) {
-      resetPane(`bars 获取失败：${e.message}`);
+      if (seq === loadSeq) resetPane(`bars 获取失败：${e.message}`);
       return;
     }
+    if (seq !== loadSeq) return;
+    payload = pl;
+    barsData = bd;
     if (payload.dataset?.timeframe && barsData.interval !== payload.dataset.timeframe) {
       info.replaceChildren(`${runId} · ${selDataset.options.length} 个数据集 · ⚠ 标注 ${payload.dataset.timeframe}，实际 ${barsData.interval}`);
     }
-    // 形态类型过滤选项（按可见范围形态）
     const types = [...new Set(payload.patterns.map((p) => p.type_label || p.type))];
     selType.replaceChildren(h("option", { value: "", text: "全部形态" }),
       ...types.map((t) => h("option", { value: t, text: t })));
     renderChart();
     renderSide();
-    loadStats(runId);
+    loadStats(runId, seq).catch((e) => {
+      if (seq === loadSeq) statsBox.replaceChildren(
+        h("h3", { text: "本 run 形态统计（跨 symbol）" }),
+        h("div", { class: "empty", text: `统计加载失败：${e.message}` }));
+    });
   }
 
   // ── 主图 ──
@@ -118,7 +130,8 @@ export async function render(root, params = {}) {
       && (dir === "全部" || p.direction === dir)
       && (!typ || (p.type_label || p.type) === typ));
     const sigs = payload.signals.filter((s) =>
-      (dir === "全部" || s.direction === dir)
+      (s.time ?? "") >= t0
+      && (dir === "全部" || s.direction === dir)
       && (!typ || (s.pattern_label || s.pattern_type) === typ));
     return { pats, sigs };
   }
@@ -281,8 +294,8 @@ export async function render(root, params = {}) {
   selRun.addEventListener("change", () => loadDatasets().catch((e) => resetPane(String(e))));
   selDataset.addEventListener("change", () => loadAll().catch((e) => resetPane(String(e))));
   selLimit.addEventListener("change", () => loadAll().catch((e) => resetPane(String(e))));
-  selDir.addEventListener("change", () => { renderChart(); renderSide(); });
-  selType.addEventListener("change", () => { renderChart(); renderSide(); });
+  selDir.addEventListener("change", () => { if (!payload || !barsData) return; renderChart(); renderSide(); });
+  selType.addEventListener("change", () => { if (!payload || !barsData) return; renderChart(); renderSide(); });
 
   await loadDatasets();
 }
