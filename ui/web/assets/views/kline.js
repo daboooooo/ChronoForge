@@ -189,16 +189,32 @@ export async function render(root, params = {}) {
       ];
     }
 
+    function linePoints(item, t0, t1) {
+      // 端点 clamp 到显示窗口 + 按 k·index+b 线性外推：跨窗口的 envelope/segment
+      // 原端点不在类目中，ECharts 会丢点导致整条线不可见；clamp 后的端点
+      // （窗口首尾或原端点）均为有效类目，线条必然可渲染。
+      const sT = Date.parse(item.start_time), eT = Date.parse(item.end_time);
+      const fT = Date.parse(t0), lT = Date.parse(t1);
+      if (![sT, eT, fT, lT].every(Number.isFinite) || eT <= sT) return null;
+      const from = Math.max(sT, fT), to = Math.min(eT, lT);
+      if (from > to) return null;
+      const idxAt = (t) => item.start_index
+        + (t - sT) / (eT - sT) * (item.end_index - item.start_index);
+      const yAt = (t) => +(item.k * idxAt(t) + item.b).toFixed(2);
+      return [
+        [from === sT ? item.start_time : t0, yAt(from)],
+        [to === eT ? item.end_time : t1, yAt(to)],
+      ];
+    }
+
     function envelopeSeries(pl, times) {
       const t0 = times[0], t1 = times[times.length - 1];
       return ((pl?.structure?.envelopes) ?? [])
-        .filter((e) => e.end_time >= t0 && e.start_time <= t1)
-        .map((e) => ({
+        .map((e) => ({ pts: linePoints(e, t0, t1), e }))
+        .filter((x) => x.pts != null)
+        .map(({ pts, e }) => ({
           name: "envelope", type: "line", silent: true, z: 3, symbol: "none",
-          data: [
-            [e.start_time, +(e.k * e.start_index + e.b).toFixed(2)],
-            [e.end_time, +(e.k * e.end_index + e.b).toFixed(2)],
-          ],
+          data: pts,
           lineStyle: { width: Math.min(1 + (e.weight ?? 1) * 0.5, 3), color: "#f8717166" },
         }));
     }
@@ -206,13 +222,11 @@ export async function render(root, params = {}) {
     function segmentSeries(pl, times) {
       const t0 = times[0], t1 = times[times.length - 1];
       return ((pl?.structure?.segments) ?? [])
-        .filter((s) => s.end_time >= t0 && s.start_time <= t1)
-        .map((s) => ({
+        .map((s) => ({ pts: linePoints(s, t0, t1), s }))
+        .filter((x) => x.pts != null)
+        .map(({ pts, s }) => ({
           name: "segment", type: "line", silent: true, z: 3, symbol: "none",
-          data: [
-            [s.start_time, +(s.k * s.start_index + s.b).toFixed(2)],
-            [s.end_time, +(s.k * s.end_index + s.b).toFixed(2)],
-          ],
+          data: pts,
           lineStyle: { width: 1.5, type: "dashed",
                        color: s.direction === "rising" ? "#4ade80aa" : "#f87171aa" },
         }));

@@ -48,6 +48,27 @@ def _goto_kline(page, query: str = "") -> None:
     page.wait_for_timeout(3000)
 
 
+def _expected_layers(payload: dict, bars: list[dict]) -> tuple[int, int]:
+    """与前端一致：时间与显示窗口相交即绘制（端点 clamp 到窗口后按 k·index+b
+    线性外推），不做价格带过滤——区间内所有 segment/envelope 都显示。"""
+    from datetime import datetime
+
+    t0, t1 = bars[0]["t"], bars[-1]["t"]
+    fT, lT = datetime.fromisoformat(t0), datetime.fromisoformat(t1)
+    st = payload.get("structure") or {}
+
+    def visible(item: dict) -> bool:
+        sT = datetime.fromisoformat(item["start_time"])
+        eT = datetime.fromisoformat(item["end_time"])
+        if eT <= sT:
+            return False
+        return max(sT, fT) <= min(eT, lT)
+
+    env = sum(1 for e in st.get("envelopes") or [] if visible(e))
+    seg = sum(1 for s in st.get("segments") or [] if visible(s))
+    return env, seg
+
+
 def test_default_limit_is_500(page) -> None:
     """G-K1+需求变更：默认 500 根且仅一个选项带 selected（修复前三个选项全部误设 selected）。"""
     _goto_kline(page)
@@ -199,19 +220,19 @@ def test_vegas_multi_and_envelope_layers(page) -> None:
     if "vegas_2x_upper" not in (bars.get("indicators") or {}):
         pytest.skip("最新 run 无 vegas_multi series（重跑 report_kline 后再运行）")
     payload = _get(f"/api/kline/patterns?run_id={run_id}&key={key}")
-    envs = (payload.get("structure") or {}).get("envelopes") or []
-    t0, t1 = bars["bars"][0]["t"], bars["bars"][-1]["t"]
-    expected_env = sum(1 for e in envs if e["end_time"] >= t0 and e["start_time"] <= t1)
+    expected_env, _ = _expected_layers(payload, bars["bars"])
     _goto_kline(page)
     page.select_option("#main select >> nth=1", key)
     page.wait_for_timeout(2500)
     state = page.evaluate(
-        "() => { const el = [...document.querySelectorAll('#main div')]"
-        ".find(d => d.style && d.style.height === '440px');"
-        "const s = window.echarts.getInstanceByDom(el).getOption().series;"
-        "const b2 = s.find(x => x.name === 'vegas2x_band');"
-        "return { band2: b2 ? b2.data.filter(v => v != null).length : -1,"
-        " envs: s.filter(x => x.name === 'envelope').length }; }"
+        """() => {
+          const el = [...document.querySelectorAll('#main div')]
+            .find(d => d.style && d.style.height === '440px');
+          const s = window.echarts.getInstanceByDom(el).getOption().series;
+          const b2 = s.find(x => x.name === 'vegas2x_band');
+          return { band2: b2 ? b2.data.filter(v => v != null).length : -1,
+                   envs: s.filter(x => x.name === 'envelope').length };
+        }"""
     )
     assert state["band2"] > 0, state
     assert state["envs"] == expected_env, (state, expected_env)
@@ -225,16 +246,7 @@ def test_envelope_segment_toggle_buttons(page) -> None:
     key = next((d["key"] for d in ds if "BTCUSDT" in d["key"]), ds[0]["key"])
     payload = _get(f"/api/kline/patterns?run_id={run_id}&key={key}")
     bars = _get(f"/api/kline/bars?run_id={run_id}&key={key}&limit=500")["bars"]  # 与图表窗口一致
-    t0, t1 = bars[0]["t"], bars[-1]["t"]
-    st = payload.get("structure") or {}
-    expected_env = sum(
-        1 for e in st.get("envelopes") or []
-        if e["end_time"] >= t0 and e["start_time"] <= t1
-    )
-    expected_seg = sum(
-        1 for s in st.get("segments") or []
-        if s["end_time"] >= t0 and s["start_time"] <= t1
-    )
+    expected_env, expected_seg = _expected_layers(payload, bars)
     _goto_kline(page)
     page.select_option("#main select >> nth=1", key)
     page.wait_for_timeout(2500)
@@ -249,9 +261,26 @@ def test_envelope_segment_toggle_buttons(page) -> None:
         )
 
     assert counts() == {"env": expected_env, "seg": expected_seg}, counts()
+    # 像素级断言：所有 envelope/segment 数据点必须被 ECharts 真实定位（NaN=丢点=不可见）
+    px_ok = page.evaluate(
+        """() => {
+          const el = [...document.querySelectorAll('#main div')]
+            .find(d => d.style && d.style.height === '440px');
+          const chart = window.echarts.getInstanceByDom(el);
+          const opt = chart.getOption();
+          const pts = [];
+          for (const name of ['envelope', 'segment']) {
+            const idx = opt.series.findIndex(s => s.name === name);
+            if (idx >= 0) for (const p of opt.series[idx].data || []) pts.push({idx, p});
+          }
+          return pts.every(({idx, p}) =>
+            chart.convertToPixel({seriesIndex: idx}, p).every(Number.isFinite));
+        }"""
+    )
+    assert px_ok, "存在无法定位的数据点（跨窗口端点未 clamp）"
     page.locator("#main button", has_text="envelope").click()
     page.wait_for_timeout(600)
-    assert counts()["env"] == 0, counts()
+    assert counts() == {"env": 0, "seg": expected_seg}, counts()
     page.locator("#main button", has_text="segment").click()
     page.wait_for_timeout(600)
     assert counts() == {"env": 0, "seg": 0}, counts()
