@@ -371,3 +371,209 @@ def test_health_reasons_empty_when_fresh_and_batch_ok() -> None:
     assert _health_reasons(facts, date(2026, 11, 19)) == []
 
 
+def test_health_reasons_accepts_ok_with_warnings() -> None:
+    """H-1：批次 ok_with_warnings（仅 PARTIAL 告警）不应把日报标成降级。"""
+    from chronoforge.report.pipeline import _health_reasons
+
+    facts = {
+        "freshness": [
+            {"series": "WRESBAL", "core": True, "status": "ok", "lag_days": 0},
+        ],
+        "batch_status": {
+            "status": "ok_with_warnings",
+            "finished_at": "2026-12-17T12:00:00Z",
+        },
+    }
+    assert _health_reasons(facts, date(2026, 12, 17)) == []
+
+
+# ── H-2：真失败置顶 + 自动处理噪音折叠 ────────────────────────────────
+def _arkb_failure_gap() -> dict[str, object]:
+    return {
+        "kind": "dataset_failed",
+        "dataset_id": "sosovalue_etf_us_btc_ARKB_net_inflow",
+        "source_id": "sosovalue",
+        "status": "FAILED",
+        "error_summary": (
+            "chunk 88f9b82b fetch failed: ProviderError: sosovalue: "
+            "provider error on /etfs/ARKB/history: code=400401 "
+            "message=ETF ticker not found: ARKB"
+        ),
+        "started_at": "2026-12-17T11:14:28.993824Z",
+        "failed_count": 3,
+        "enabled": True,
+    }
+
+
+def _ccxt_anomaly_gaps(n: int = 17) -> list[dict[str, object]]:
+    return [
+        {
+            "kind": "source_anomaly",
+            "dataset_id": f"CCXT:TEST{i:02d}USDT:SPOT:OHLCV:1d",
+            "count": 1,
+            "last_at": "2026-12-17T00:00:00Z",
+            "detail": "reasons={'invalid_bar': 1}",
+        }
+        for i in range(n)
+    ]
+
+
+def test_run_failures_surfaces_latest_failed_dataset(tmp_path, monkeypatch) -> None:
+    """只把「最近一次 run 仍为 FAILED/CANCELLED」的数据集视为当前真失败。"""
+    import chronoforge.report.facts as facts
+    from chronoforge.storage.meta import MetaStore
+
+    meta = MetaStore(str(tmp_path))
+    meta.migrate()
+    rows = [
+        (
+            "run-1", "sosovalue", "sosovalue_etf_us_btc_ARKB_net_inflow",
+            "FAILED", "2026-12-16T11:00:00Z",
+            "ProviderError: sosovalue: message=ETF ticker not found: ARKB",
+        ),
+        (
+            "run-2", "sosovalue", "sosovalue_etf_us_btc_ARKB_net_inflow",
+            "FAILED", "2026-12-17T11:00:00Z",
+            "ProviderError: sosovalue: message=ETF ticker not found: ARKB",
+        ),
+        # 先失败后成功 → 已恢复，不算当前失败
+        (
+            "run-3", "yahoo", "YAHOO:SPY:OHLCV:1d",
+            "FAILED", "2026-12-16T12:00:00Z", "SchemaError: x",
+        ),
+        (
+            "run-4", "yahoo", "YAHOO:SPY:OHLCV:1d",
+            "SUCCESS", "2026-12-17T12:00:00Z", None,
+        ),
+        # 窗口外历史失败 → 不算当前失败
+        (
+            "run-5", "ccxt", "CCXT:OLD:SPOT:OHLCV:1d",
+            "FAILED", "2026-11-01T00:00:00Z", "old failure",
+        ),
+    ]
+    for run_id, source, dataset_id, status, started_at, error_summary in rows:
+        meta.connection.execute(
+            "INSERT INTO run_log(run_id, source_id, dataset_id, status, started_at, "
+            "error_summary, schema_version, code_version, ingest_batch_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (run_id, source, dataset_id, status, started_at,
+             error_summary, "1.0", "0.1.0", "batch-1"),
+        )
+    meta.connection.commit()
+    monkeypatch.setattr(facts, "open_meta", lambda settings: meta)
+    monkeypatch.setattr(facts.Settings, "load", classmethod(lambda cls: object()))
+
+    failures = facts._run_failures(date(2026, 12, 17))
+    assert len(failures) == 1
+    gap = failures[0]
+    assert gap["kind"] == "dataset_failed"
+    assert gap["dataset_id"] == "sosovalue_etf_us_btc_ARKB_net_inflow"
+    assert "ETF ticker not found: ARKB" in str(gap["error_summary"])
+    assert gap["failed_count"] == 2
+    from chronoforge.report.freshness import classify_gaps
+
+    classify_gaps(failures, set())
+    assert gap["category"] == "needs_check"
+
+
+def test_gap_classification_marks_failure_and_fixes_log_hint() -> None:
+    from chronoforge.report.freshness import classify_gaps
+
+    failure = _arkb_failure_gap()
+    batch_gap: dict[str, object] = {
+        "kind": "batch_status",
+        "status": "failed",
+        "finished_at": "2026-12-17T12:00:00Z",
+        "exit_code": 1,
+    }
+    classify_gaps([failure, batch_gap], set())
+
+    assert failure["category"] == "needs_check"
+    assert "error_summary" in str(failure["next_step"])
+    step = str(batch_gap["next_step"])
+    assert "检查 var/log/daily_batch.log" in step
+    assert "var/log/run_batch.log" in step
+    assert "error_summary" in step
+
+
+def test_gap_html_surfaces_failure_and_folds_auto_anomalies() -> None:
+    from chronoforge.report.freshness import classify_gaps
+    from chronoforge.report.render import _gap_html
+
+    anomalies = _ccxt_anomaly_gaps(17)
+    gaps = [
+        _arkb_failure_gap(),
+        {
+            "kind": "series_lagged",
+            "series": "TGA_DAILY",
+            "label": "TGA（日值）",
+            "expected_asof": "2026-12-15",
+            "actual_asof": "2026-12-14",
+            "detail": "滞后 1 天",
+        },
+        *anomalies,
+    ]
+    classify_gaps(gaps, {str(g["dataset_id"]) for g in anomalies})
+
+    html = _gap_html({"gaps": gaps})
+    assert "采集失败" in html
+    assert "ETF ticker not found: ARKB" in html
+    assert "17 个非核心数据集已自动跳过坏行" in html
+    assert html.index("ETF ticker not found: ARKB") < html.index("17 个非核心数据集")
+    details_start = html.index("<details")
+    for gap in anomalies:
+        assert html.index(str(gap["dataset_id"])) > details_start
+
+
+def test_gap_md_lines_collapse_auto_anomalies() -> None:
+    from chronoforge.report.freshness import classify_gaps
+    from chronoforge.report.render import _gap_md_lines
+
+    anomalies = _ccxt_anomaly_gaps(17)
+    gaps = [_arkb_failure_gap(), *anomalies]
+    classify_gaps(gaps, {str(g["dataset_id"]) for g in anomalies})
+
+    lines = _gap_md_lines({"gaps": gaps})
+    text = "\n".join(lines)
+    assert "ETF ticker not found: ARKB" in text
+    assert "17 个非核心数据集已自动跳过坏行" in text
+    for gap in anomalies:
+        assert str(gap["dataset_id"]) not in text
+
+
+def test_gap_bullets_fold_auto_anomalies_after_failure() -> None:
+    from chronoforge.report import narrative
+    from chronoforge.report.freshness import classify_gaps
+
+    anomalies = _ccxt_anomaly_gaps(17)
+    gaps = [
+        _arkb_failure_gap(),
+        {
+            "kind": "batch_status",
+            "status": "failed",
+            "finished_at": "2026-12-17T12:00:00Z",
+            "exit_code": 1,
+        },
+        *anomalies,
+    ]
+    classify_gaps(gaps, {str(g["dataset_id"]) for g in anomalies})
+    facts = {
+        "freshness_summary": {
+            "core_ok": 7, "core_total": 7, "total": 17,
+            "ok": 17, "lagged": 0, "missing": 0,
+        },
+        "batch_status": {
+            "status": "failed",
+            "finished_at": "2026-12-17T12:00:00Z",
+            "exit_code": 1,
+        },
+        "gaps": gaps,
+    }
+    lines = narrative._gap_bullets(facts)
+    joined = "\n".join(lines)
+    assert "采集失败" in joined
+    assert "ETF ticker not found: ARKB" in joined
+    assert "非核心源侧异常已自动处理 17 个数据集" in joined
+    assert joined.index("采集失败") < joined.index("非核心源侧异常已自动处理")
+    assert sum(1 for line in lines if "非核心源侧异常已自动处理" in line) == 1
+    assert sum(1 for line in lines if "CCXT:TEST" in line) == 0

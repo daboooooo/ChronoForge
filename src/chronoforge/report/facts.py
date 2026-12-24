@@ -107,6 +107,57 @@ def _source_anomalies(report_day: date, window_days: int = 30) -> list[dict[str,
     return out
 
 
+def _run_failures(report_day: date, window_days: int = 30) -> list[dict[str, Any]]:
+    """最近窗口内「最新一次 run 仍为 FAILED/CANCELLED」的数据集（真失败）。
+
+    只认最新状态：历史失败后已成功（SUCCESS/PARTIAL_SUCCESS）的数据集
+    视为已恢复，不再列为当前失败；窗口外的历史失败同样排除。
+    """
+    settings = Settings.load()
+    meta = open_meta(settings)
+    start = (report_day - timedelta(days=window_days)).isoformat()
+    try:
+        rows = meta.connection.execute(
+            "SELECT r.dataset_id, r.source_id, r.status, r.started_at, r.error_summary, "
+            "  (SELECT COUNT(*) FROM run_log x WHERE x.dataset_id = r.dataset_id "
+            "   AND x.status IN ('FAILED', 'CANCELLED') AND x.started_at >= ?) AS fail_count, "
+            "  COALESCE(d.enabled, 1) AS enabled "
+            "FROM run_log r "
+            "JOIN (SELECT dataset_id, MAX(started_at) AS max_started FROM run_log "
+            "      WHERE started_at >= ? "
+            "        AND status IN ('SUCCESS', 'PARTIAL_SUCCESS', 'FAILED', 'CANCELLED') "
+            "      GROUP BY dataset_id) latest "
+            "  ON r.dataset_id = latest.dataset_id AND r.started_at = latest.max_started "
+            "LEFT JOIN dataset_registry d ON d.dataset_id = r.dataset_id "
+            "WHERE r.status IN ('FAILED', 'CANCELLED') "
+            "ORDER BY r.started_at DESC",
+            (start, start),
+        ).fetchall()
+    finally:
+        meta.close()
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for dataset_id, source_id, status, started_at, error_summary, fail_count, enabled in rows:
+        key = str(dataset_id)
+        if key in seen:
+            continue
+        seen.add(key)
+        summary_text = str(error_summary or "").strip()
+        out.append({
+            "kind": "dataset_failed",
+            "dataset_id": key,
+            "source_id": str(source_id or ""),
+            "status": str(status),
+            "error_summary": summary_text,
+            "started_at": None if started_at is None else str(started_at),
+            "failed_count": int(fail_count or 0),
+            "enabled": bool(enabled),
+            "label": "数据集采集失败",
+            "detail": f"{key} {status}：{summary_text}",
+        })
+    return out
+
+
 def _quantile(sorted_values: list[float], q: float) -> float:
     """线性插值分位（输入已排序）。"""
     n = len(sorted_values)
@@ -405,8 +456,10 @@ def build_facts(report_day: date, report_dir: Path | None = None) -> dict[str, A
     metrics = compute_metrics(payload)
     regime = compute_regime(payload)
     rules = backtest_rules(payload, report_day)
-    gaps = build_gaps(rows)
+    failures = _run_failures(report_day)
     anomalies = _source_anomalies(report_day)
+    # 硬失败置顶：先于序列滞后与源侧噪音进入 needs_check 分组
+    gaps = failures + build_gaps(rows)
     for item in anomalies:
         gaps.append(item)
 
@@ -419,7 +472,7 @@ def build_facts(report_day: date, report_dir: Path | None = None) -> dict[str, A
         })
 
     batch = load_batch_status()
-    if batch and batch.get("status") not in {"success", "ok"}:
+    if batch and batch.get("status") not in {"success", "ok", "ok_with_warnings"}:
         gaps.append({
             "kind": "batch_status",
             "status": batch.get("status"),

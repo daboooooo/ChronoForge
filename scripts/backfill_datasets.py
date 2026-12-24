@@ -64,12 +64,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from chronoforge.config.settings import Settings
@@ -85,6 +87,10 @@ DEFAULT_START = datetime(2021, 1, 1)
 DEFAULT_INTERVALS = ["1h", "4h", "1d"]
 
 _OK_STATUSES = ("SUCCESS", "PARTIAL_SUCCESS")
+# PARTIAL = 成功带警告（部分窗口失败但已保留数据，不阻断后续步骤）
+_WARN_STATUSES = ("PARTIAL",)
+# 硬失败：阻止 TGA/图表/日报等后续步骤并以非 0 退出
+_FAIL_STATUSES = ("FAILED", "CANCELLED", "ERROR")
 _DAY_SECONDS = 86400
 
 
@@ -147,6 +153,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--verbose", action="store_true",
         help="启用 INFO 级 pipeline 日志并输出每个窗口的 run 详情（默认 WARNING）",
+    )
+    parser.add_argument(
+        "--summary-json", type=str, default=None,
+        help="批次摘要 JSON 输出路径（计数 + 警告 + 失败明细；无论成败均写入）",
     )
     return parser.parse_args()
 
@@ -397,6 +407,7 @@ def backfill_one(
         "error_count": 0,
         "elapsed": 0.0,
         "detail": "",
+        "error_summary": "",
         "runs": [],
     }
     connector = build_connector(ds["source_id"], settings, ds["params"])
@@ -445,9 +456,15 @@ def backfill_one(
             (str(r.run_id), str(r.status), int(r.output_count), int(r.error_count))
             for r in results
         ]
+        error_parts = list(dict.fromkeys(
+            str(r.error_summary) for r in results
+            if r.status not in _OK_STATUSES and getattr(r, "error_summary", None)
+        ))
+        record["error_summary"] = "; ".join(error_parts)[:2000]
     except Exception as e:
         record["status"] = "ERROR"
         record["detail"] = str(e)
+        record["error_summary"] = str(e)
         raise
     finally:
         connector.close()
@@ -477,6 +494,7 @@ def print_report(
     status_counter: dict[str, int] = {}
     total_windows = windows_ok = total_output = total_errors = 0
     total_elapsed = 0.0
+    warning_records: list[dict[str, Any]] = []
     failed_records: list[dict[str, Any]] = []
 
     if records:
@@ -485,26 +503,36 @@ def print_report(
         group = by_source[source_id]
         print(f"\n[{source_id}] {len(group)} 个 dataset")
         for r in sorted(group, key=lambda x: x["dataset_id"]):
-            status_counter[r["status"]] = status_counter.get(r["status"], 0) + 1
-            total_windows += r["windows_total"]
-            windows_ok += r["windows_ok"]
-            total_output += r["output_count"]
-            total_errors += r["error_count"]
-            total_elapsed += r["elapsed"]
-            mark = "" if r["status"] in _OK_STATUSES or r["status"] == "COVERED" else "  <--"
+            status = str(r.get("status", ""))
+            status_counter[status] = status_counter.get(status, 0) + 1
+            total_windows += int(r.get("windows_total", 0))
+            windows_ok += int(r.get("windows_ok", 0))
+            total_output += int(r.get("output_count", 0))
+            total_errors += int(r.get("error_count", 0))
+            total_elapsed += float(r.get("elapsed", 0.0))
+            if status in _WARN_STATUSES:
+                mark = "  ~"
+            elif status in _OK_STATUSES or status == "COVERED":
+                mark = ""
+            else:
+                mark = "  <--"
             print(
-                f"  [已更新] {r['status']:<9} {r['dataset_id']:<34}"
-                f" 窗口 {r['windows_ok']}/{r['windows_total']}"
-                f" 输出 {r['output_count']:<4} 错误 {r['error_count']:<3}"
-                f" {r['elapsed']:>7.1f}s{mark}"
+                f"  [已更新] {status:<9} {r['dataset_id']:<34}"
+                f" 窗口 {r.get('windows_ok', 0)}/{r.get('windows_total', 0)}"
+                f" 输出 {r.get('output_count', 0):<4} 错误 {r.get('error_count', 0):<3}"
+                f" {float(r.get('elapsed', 0.0)):>7.1f}s{mark}"
             )
             if args.verbose:
-                for run_id, status, out, err in r["runs"]:
-                    print(f"      run={run_id} {status} output={out} errors={err}")
-            if r["status"] not in _OK_STATUSES and r["status"] != "COVERED":
-                failed_records.append(r)
-                if r["detail"]:
-                    print(f"      detail: {r['detail']}")
+                for run_id, run_status, out, err in r.get("runs", []):
+                    print(f"      run={run_id} {run_status} output={out} errors={err}")
+            if status not in _OK_STATUSES and status != "COVERED":
+                if status in _WARN_STATUSES:
+                    warning_records.append(r)
+                else:
+                    failed_records.append(r)
+                detail = _record_error_text(r)
+                if detail:
+                    print(f"      detail: {detail}")
 
     print(f"\n{'-' * 70}")
     print("汇总:")
@@ -517,17 +545,136 @@ def print_report(
         f" | 输出 chunk {total_output} | 错误 {total_errors}"
         f" | 总耗时 {total_elapsed:.1f}s"
     )
+    if warning_records:
+        print(f"\n警告明细 ({len(warning_records)}):")
+        for r in warning_records:
+            detail = _record_error_text(r)
+            suffix = f" {detail}" if detail else ""
+            print(f"  {r['dataset_id']}: {r.get('status')}{suffix}")
     if failed_records:
         print(f"\n失败明细 ({len(failed_records)}):")
         for r in failed_records:
             hint = (
                 "（dataset 熔断，可 --reset-circuit 恢复后重试）"
-                if r["status"] == "CANCELLED"
+                if r.get("status") == "CANCELLED"
                 else ""
             )
-            print(f"  {r['dataset_id']}: {r['status']} {hint}{r['detail']}")
+            detail = _record_error_text(r)
+            print(f"  {r['dataset_id']}: {r.get('status')} {hint}{detail}")
     print_skipped(skipped)
     return 1 if failed_records else 0
+
+
+def _record_error_text(record: dict[str, Any]) -> str:
+    """dataset 记录的可读错误摘要（优先 error_summary，其次 detail）。"""
+    return str(record.get("error_summary") or record.get("detail") or "")
+
+
+def _warning_entries(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for r in records:
+        if r.get("status") not in _WARN_STATUSES:
+            continue
+        out.append({
+            "dataset_id": r.get("dataset_id"),
+            "source_id": r.get("source_id"),
+            "status": r.get("status"),
+            "windows_ok": int(r.get("windows_ok", 0)),
+            "windows_total": int(r.get("windows_total", 0)),
+            "output_count": int(r.get("output_count", 0)),
+            "error_count": int(r.get("error_count", 0)),
+            "error_summary": _record_error_text(r),
+        })
+    return out
+
+
+def _failure_entries(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for r in records:
+        if r.get("status") not in _FAIL_STATUSES:
+            continue
+        out.append({
+            "dataset_id": r.get("dataset_id"),
+            "source_id": r.get("source_id"),
+            "status": r.get("status"),
+            "error_summary": _record_error_text(r),
+            "detail": str(r.get("detail") or ""),
+        })
+    return out
+
+
+def build_batch_summary(
+    records: list[dict[str, Any]],
+    skipped: list[dict[str, Any]],
+    exit_code: int,
+    error: str | None = None,
+) -> dict[str, Any]:
+    """构造批次摘要（计数 + 警告 + 失败明细；无论成败都产出）。"""
+    counts = {
+        "total": len(records),
+        "ok": 0,
+        "covered": 0,
+        "warnings": 0,
+        "failed": 0,
+        "skipped": len(skipped),
+    }
+    for r in records:
+        status = r.get("status")
+        if status == "SUCCESS":
+            counts["ok"] += 1
+        elif status == "COVERED":
+            counts["covered"] += 1
+        elif status in _WARN_STATUSES:
+            counts["warnings"] += 1
+        elif status in _FAIL_STATUSES:
+            counts["failed"] += 1
+    warnings = _warning_entries(records)
+    failures = _failure_entries(records)
+    if exit_code:
+        batch_status = "failed"
+    elif warnings:
+        batch_status = "ok_with_warnings"
+    else:
+        batch_status = "ok"
+    summary: dict[str, Any] = {
+        "schema_version": "1.0",
+        "status": batch_status,
+        "exit_code": int(exit_code),
+        "finished_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "counts": counts,
+        "warnings": warnings,
+        "failures": failures,
+    }
+    if error:
+        summary["error"] = error
+    return summary
+
+
+def write_batch_summary(path: str | Path, summary: dict[str, Any]) -> None:
+    """原子写批次摘要 JSON（先写临时文件再替换）。"""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(f"{target.name}.tmp.{os.getpid()}")
+    try:
+        tmp.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, target)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _write_summary_from_args(
+    args: argparse.Namespace,
+    records: list[dict[str, Any]],
+    skipped: list[dict[str, Any]],
+    exit_code: int,
+    error: str | None = None,
+) -> None:
+    summary_path = getattr(args, "summary_json", None)
+    if summary_path:
+        write_batch_summary(
+            summary_path,
+            build_batch_summary(records, skipped, exit_code, error),
+        )
 
 
 def _cancelled_record(ds: dict[str, Any], detail: str) -> dict[str, Any]:
@@ -536,7 +683,7 @@ def _cancelled_record(ds: dict[str, Any], detail: str) -> dict[str, Any]:
         "dataset_id": ds["dataset_id"], "source_id": ds["source_id"],
         "status": "CANCELLED", "windows_total": 0, "windows_ok": 0,
         "output_count": 0, "error_count": 0, "elapsed": 0.0,
-        "detail": detail, "runs": [],
+        "detail": detail, "error_summary": detail, "runs": [],
     }
 
 
@@ -632,10 +779,12 @@ def run_backfill(args: argparse.Namespace) -> int:
         return 0
     if matched == 0:
         print("错误: 没有匹配的 dataset，请先用注册脚本注册", file=sys.stderr)
+        _write_summary_from_args(args, [], skipped, 1, error="没有匹配的 dataset")
         return 1
     if not datasets:
         print(f"本轮无到期 dataset（{len(skipped)} 个未到期跳过）")
         print_skipped(skipped)
+        _write_summary_from_args(args, [], skipped, 0)
         return 0
 
     meta = open_meta(settings, repair=True)
@@ -681,7 +830,8 @@ def run_backfill(args: argparse.Namespace) -> int:
                     "dataset_id": ds["dataset_id"], "source_id": ds["source_id"],
                     "status": "CANCELLED", "windows_total": 0, "windows_ok": 0,
                     "output_count": 0, "error_count": 0, "elapsed": 0.0,
-                    "detail": "用户中断（已完成窗口已落盘，重跑可续传）", "runs": [],
+                    "detail": "用户中断（已完成窗口已落盘，重跑可续传）",
+                    "error_summary": "用户中断（已完成窗口已落盘，重跑可续传）", "runs": [],
                 }
                 with print_lock:
                     print("\n  已中断（Ctrl+C）", file=sys.stderr)
@@ -690,7 +840,7 @@ def run_backfill(args: argparse.Namespace) -> int:
                     "dataset_id": ds["dataset_id"], "source_id": ds["source_id"],
                     "status": "ERROR", "windows_total": 0, "windows_ok": 0,
                     "output_count": 0, "error_count": 0, "elapsed": 0.0,
-                    "detail": str(e), "runs": [],
+                    "detail": str(e), "error_summary": str(e), "runs": [],
                 }
                 with print_lock:
                     print(f"  回填失败: {e}", file=sys.stderr)
@@ -718,7 +868,9 @@ def run_backfill(args: argparse.Namespace) -> int:
     finally:
         meta.close()
 
-    return print_report(records, args, skipped)
+    rc = print_report(records, args, skipped)
+    _write_summary_from_args(args, records, skipped, rc)
+    return rc
 
 
 def main() -> None:

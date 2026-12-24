@@ -10,9 +10,11 @@
 from __future__ import annotations
 
 import argparse
+import json
 import time
 import types
 from datetime import UTC, datetime
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -55,6 +57,7 @@ def _args(**overrides: object) -> argparse.Namespace:
         "due_only": False,
         "dry_run": False,
         "verbose": False,
+        "summary_json": None,
     }
     base.update(overrides)
     return argparse.Namespace(**base)
@@ -136,34 +139,34 @@ class TestRunPoolAndCollect:
             assert "中断" in r["detail"]
 
 
+@pytest.fixture()
+def _patched_env(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: object,
+) -> dict:
+    """隔离 run_backfill 的外部依赖：Settings/open_meta/数据集发现。"""
+    import scripts.backfill_datasets as bdf
+
+    settings = types.SimpleNamespace(
+        backfill_max_workers=1, version="test", data_dir=str(tmp_path)
+    )
+    monkeypatch.setattr(
+        bdf.Settings, "load", classmethod(lambda cls: settings)
+    )
+    meta = MagicMock()
+    monkeypatch.setattr(bdf, "open_meta", lambda *a, **kw: meta)
+    datasets = [_ds(i) for i in range(1, 5)]
+    monkeypatch.setattr(bdf, "load_backfill_datasets", lambda *a, **kw: datasets)
+    return {
+        "settings": settings,
+        "meta": meta,
+        "datasets": datasets,
+        "module": bdf,
+        "monkeypatch": monkeypatch,
+    }
+
+
 class TestRunBackfill:
-    @pytest.fixture()
-    def _patched_env(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        tmp_path: object,
-    ) -> dict:
-        """隔离 run_backfill 的外部依赖：Settings/open_meta/数据集发现。"""
-        import scripts.backfill_datasets as bdf
-
-        settings = types.SimpleNamespace(
-            backfill_max_workers=1, version="test", data_dir=str(tmp_path)
-        )
-        monkeypatch.setattr(
-            bdf.Settings, "load", classmethod(lambda cls: settings)
-        )
-        meta = MagicMock()
-        monkeypatch.setattr(bdf, "open_meta", lambda *a, **kw: meta)
-        datasets = [_ds(i) for i in range(1, 5)]
-        monkeypatch.setattr(bdf, "load_backfill_datasets", lambda *a, **kw: datasets)
-        return {
-            "settings": settings,
-            "meta": meta,
-            "datasets": datasets,
-            "module": bdf,
-            "monkeypatch": monkeypatch,
-        }
-
     def test_serial_mode_interrupt_stops_remaining(
         self, _patched_env: dict, capsys: pytest.CaptureFixture
     ) -> None:
@@ -205,3 +208,67 @@ class TestRunBackfill:
         assert "并行 worker 数: 2" in out
         # 4 个 dataset 全部执行
         assert out.count("-> SUCCESS") == 4
+
+
+class TestBackfillExitSemantics:
+    """H-1：PARTIAL 计为成功带警告（rc=0），只有硬失败才 rc=1，并写批次摘要。"""
+
+    def _summary(self, path: Path) -> dict:
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def test_partial_only_is_warning_exit_zero(
+        self, _patched_env: dict, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        bdf = _patched_env["module"]
+        summary_path = tmp_path / "last_batch_summary.json"
+
+        def fake_backfill_one(meta, settings, ds, start, end, window, progress=None):
+            rec = _ok_record(ds)
+            if ds["dataset_id"] == "ds_2":
+                rec["status"] = "PARTIAL"
+                rec["error_summary"] = "source anomaly: 1 row dropped"
+            return rec
+
+        _patched_env["monkeypatch"].setattr(bdf, "backfill_one", fake_backfill_one)
+        rc = run_backfill(_args(summary_json=str(summary_path)))
+
+        assert rc == 0
+        out = capsys.readouterr().out
+        assert "警告明细" in out
+        summary = self._summary(summary_path)
+        assert summary["status"] == "ok_with_warnings"
+        assert summary["exit_code"] == 0
+        assert summary["counts"]["warnings"] == 1
+        assert summary["counts"]["failed"] == 0
+        assert [w["dataset_id"] for w in summary["warnings"]] == ["ds_2"]
+        assert summary["failures"] == []
+
+    def test_hard_failure_exit_one_with_error_summary(
+        self, _patched_env: dict, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        bdf = _patched_env["module"]
+        summary_path = tmp_path / "last_batch_summary.json"
+
+        def fake_backfill_one(meta, settings, ds, start, end, window, progress=None):
+            rec = _ok_record(ds)
+            if ds["dataset_id"] == "ds_3":
+                rec["status"] = "FAILED"
+                rec["error_summary"] = (
+                    "ProviderError: sosovalue: provider error on /etfs/ARKB/history: "
+                    "message=ETF ticker not found: ARKB"
+                )
+            return rec
+
+        _patched_env["monkeypatch"].setattr(bdf, "backfill_one", fake_backfill_one)
+        rc = run_backfill(_args(summary_json=str(summary_path)))
+
+        assert rc == 1
+        out = capsys.readouterr().out
+        assert "ds_3" in out
+        assert "ETF ticker not found: ARKB" in out
+        summary = self._summary(summary_path)
+        assert summary["status"] == "failed"
+        assert summary["exit_code"] == 1
+        assert summary["counts"]["failed"] == 1
+        assert summary["failures"][0]["dataset_id"] == "ds_3"
+        assert "ETF ticker not found: ARKB" in summary["failures"][0]["error_summary"]

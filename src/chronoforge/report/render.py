@@ -242,6 +242,8 @@ def render_markdown(
         f"> 最近批次：{batch.get('status', '缺失')}"
         f"（{batch.get('finished_at') or '无状态文件'}）"
     )
+    for gap in _failure_gaps(facts)[:3]:
+        lines.append(f"> **需你处理**：{_gap_detail_text(gap)}。下一步：{gap.get('next_step')}")
     lines.append(f"> 生成方式：{narrative['mode']}（确定性规则模板，无 LLM）")
     lines.append(f"> {narrative['calendar_line']}")
     lines.append("")
@@ -293,32 +295,7 @@ def render_markdown(
     lines.append("")
     lines.append("## 数据缺口")
     lines.append("")
-    gaps = facts.get("gaps", [])
-    if gaps:
-        grouped: dict[str, list[dict[str, Any]]] = {"await_release": [], "needs_check": []}
-        for gap in gaps:
-            grouped.setdefault(str(gap.get("category") or "needs_check"), []).append(gap)
-        for key in ("await_release", "needs_check"):
-            if not grouped[key]:
-                continue
-            lines.append(f"### {GAP_CATEGORY_LABEL[key]}")
-            lines.append("")
-            for gap in grouped[key]:
-                if gap["kind"] == "source_anomaly":
-                    text = (f"{gap['dataset_id']}，{gap['count']} 条质量标记，"
-                            f"最近 {gap['last_at']}：{gap['detail']}")
-                elif gap["kind"] == "batch_status":
-                    text = (f"批次 {gap['status']}（{gap['finished_at']}，"
-                            f"exit {gap['exit_code']}）：{gap.get('detail', '')}")
-                else:
-                    label = gap.get("label") or gap.get("series") or gap["kind"]
-                    text = (f"{label}：预期 {gap.get('expected_asof') or '缺失'}，实际 "
-                            f"{gap.get('actual_asof') or '缺失'}；{gap.get('detail', '')}")
-                lines.append(f"- {text}。下一步：{gap.get('next_step')}")
-            lines.append("")
-    else:
-        lines.append("- 未发现显式缺口。")
-        lines.append("")
+    lines.extend(_gap_md_lines(facts))
     lines.append(f"> {narrative['scope_note']}")
     lines.append("")
     lines.append(f"> {narrative['method_note']}")
@@ -357,9 +334,15 @@ font-size:10px;border:1px solid var(--line2);color:var(--muted)}
 .alert{margin:16px 0;padding:13px 16px;border:1px solid rgba(245,197,66,.32);
 background:rgba(245,197,66,.06);border-radius:6px}
 .alert.ok{border-color:rgba(61,220,151,.28);background:rgba(61,220,151,.05)}
+.alert.danger{border-color:rgba(255,92,92,.42);background:rgba(255,92,92,.07)}
 .alert-title{color:var(--yellow);font-weight:600;margin-bottom:6px}
 .alert.ok .alert-title{color:var(--green)}
+.alert.danger .alert-title{color:var(--red)}
 .alert ul{margin:0;padding-left:18px;color:#b8c7db;font-size:12px;line-height:1.7}
+details.gap-more{margin:10px 0;padding:9px 12px;border:1px solid var(--line2);
+border-radius:5px;background:var(--panel);color:var(--muted);font-size:12px}
+details.gap-more summary{cursor:pointer;color:var(--muted)}
+details.gap-more ul{margin:8px 0 0;padding-left:18px;color:#b8c7db;line-height:1.7}
 .kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:16px 0}
 .kpi{background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:13px 15px}
 .kpi .k{color:var(--muted);font-size:11px;letter-spacing:.04em}
@@ -721,27 +704,128 @@ def _kpi_html(facts: dict[str, Any]) -> str:
     return "".join(blocks)
 
 
+def _failure_gaps(facts: dict[str, Any]) -> list[dict[str, Any]]:
+    return [g for g in facts.get("gaps", []) if g.get("kind") == "dataset_failed"]
+
+
+def _gap_detail_text(gap: dict[str, Any]) -> str:
+    kind = str(gap.get("kind") or "")
+    if kind == "dataset_failed":
+        dataset_id = gap.get("dataset_id") or "未知数据集"
+        if gap.get("enabled") is False:
+            head = f"{dataset_id} 已停用"
+        else:
+            head = f"{dataset_id} 采集失败（{gap.get('status')}）"
+        error = str(gap.get("error_summary") or gap.get("detail") or "").strip()
+        return f"{head}：{error}" if error else head
+    if kind == "source_anomaly":
+        return (f"{gap.get('dataset_id')}，{gap.get('count')} 条质量标记，"
+                f"最近 {gap.get('last_at')}：{gap.get('detail')}")
+    if kind == "batch_status":
+        return (f"批次 {gap.get('status')}（{gap.get('finished_at')}，"
+                f"exit {gap.get('exit_code')}）：{gap.get('detail', '')}")
+    if kind in {"series_lagged", "series_missing"}:
+        head = f"{gap.get('label')}（{gap.get('series')}）"
+        return (f"{head}：预期 {gap.get('expected_asof') or '缺失'}，实际 "
+                f"{gap.get('actual_asof') or '缺失'}；{gap.get('detail', '')}")
+    label = gap.get("label") or gap.get("series") or kind
+    return (f"{label}：预期 {gap.get('expected_asof') or '缺失'}，实际 "
+            f"{gap.get('actual_asof') or '缺失'}；{gap.get('detail', '')}")
+
+
+def _gap_md_lines(facts: dict[str, Any]) -> list[str]:
+    """Markdown 缺口明细：硬失败置顶；自动处理的非核心噪音折叠计数。"""
+    gaps = facts.get("gaps", [])
+    if not gaps:
+        return ["- 未发现显式缺口。", ""]
+    grouped: dict[str, list[dict[str, Any]]] = {"await_release": [], "needs_check": []}
+    for gap in gaps:
+        grouped.setdefault(str(gap.get("category") or "needs_check"), []).append(gap)
+    lines: list[str] = []
+    for key in ("needs_check", "await_release"):
+        items = grouped[key]
+        if not items:
+            continue
+        lines.append(f"### {GAP_CATEGORY_LABEL[key]}")
+        lines.append("")
+        auto = [
+            g for g in items
+            if g.get("kind") == "source_anomaly" and g.get("collapse", True)
+        ]
+        for gap in items:
+            if gap.get("kind") == "source_anomaly" and gap.get("collapse", True):
+                continue
+            lines.append(f"- {_gap_detail_text(gap)}。下一步：{gap.get('next_step')}")
+        if auto:
+            if len(auto) <= 3:
+                names = "、".join(str(g.get("dataset_id")) for g in auto)
+                extra = f"：{names}"
+            else:
+                extra = ""
+            lines.append(
+                f"- {len(auto)} 个非核心数据集已自动跳过坏行"
+                f"（本地保留上一有效值；明细见 JSON gaps）{extra}。"
+                f"下一步：{auto[0].get('next_step')}"
+            )
+        lines.append("")
+    return lines
+
+
 def _gap_html(facts: dict[str, Any]) -> str:
     gaps = facts.get("gaps", [])
     if not gaps:
         return ('<div class="alert ok"><div class="alert-title">未发现显式缺口</div>'
                 '<ul><li>所有展示序列均达到矩阵下限，且最近批次为成功态。</li></ul></div>')
-    items: list[str] = []
-    for gap in gaps[:8]:
-        if gap["kind"] == "source_anomaly":
-            text = (f"源侧异常：{gap['dataset_id']}，最近 {gap['count']} 条"
-                    f"（{gap['last_at']}）")
-        elif gap["kind"] == "batch_status":
-            text = f"批次状态：{gap['status']}（{gap['finished_at']}，exit {gap['exit_code']}）"
-        else:
-            label = gap.get("label") or gap.get("series") or gap["kind"]
-            text = (f"{label}：预期 {gap.get('expected_asof') or '缺失'}，"
-                    f"实际 {gap.get('actual_asof') or '缺失'}；{gap.get('detail', '')}")
-        items.append(f"<li>{_esc(text)}</li>")
-    return (
-        f'<div class="alert"><div class="alert-title">数据缺口 {len(gaps)} 项'
-        f'（报告照常产出，结论以 as-of 为准）</div><ul>{"".join(items)}</ul></div>'
-    )
+    failures = _failure_gaps(facts)
+    auto = [
+        g for g in gaps
+        if g.get("kind") == "source_anomaly" and g.get("collapse", True)
+    ]
+    core_anomalies = [
+        g for g in gaps
+        if g.get("kind") == "source_anomaly" and not g.get("collapse", True)
+    ]
+    needs = [
+        g for g in gaps
+        if g.get("kind") not in {"dataset_failed", "source_anomaly"}
+        and g.get("category") != "await_release"
+    ] + core_anomalies
+    waiting = [g for g in gaps if g.get("category") == "await_release"]
+
+    def _items(rows: list[dict[str, Any]]) -> str:
+        return "".join(
+            f"<li>{_esc(_gap_detail_text(g))}。下一步：{_esc(g.get('next_step') or '')}</li>"
+            for g in rows
+        )
+
+    blocks: list[str] = []
+    if failures:
+        title = (
+            f"需要你处理 · {len(failures)} 项采集失败"
+            if any(g.get("enabled") is not False for g in failures)
+            else f"已停用数据集 {len(failures)} 项"
+        )
+        blocks.append(
+            f'<div class="alert danger"><div class="alert-title">{title}</div>'
+            f'<ul>{_items(failures)}</ul></div>'
+        )
+    if needs:
+        blocks.append(
+            f'<div class="alert"><div class="alert-title">需核查 {len(needs)} 项'
+            f'（报告照常产出，结论以 as-of 为准）</div><ul>{_items(needs)}</ul></div>'
+        )
+    if waiting:
+        blocks.append(
+            f'<div class="alert ok"><div class="alert-title">未到发布时点 '
+            f'{len(waiting)} 项（正常）</div><ul>{_items(waiting)}</ul></div>'
+        )
+    if auto:
+        blocks.append(
+            f'<details class="gap-more"><summary>{len(auto)} 个非核心数据集已自动跳过坏行'
+            f'（本地保留上一有效值，点击展开明细）</summary>'
+            f'<ul>{_items(auto)}</ul></details>'
+        )
+    return "".join(blocks)
 
 
 def _freshness_html(facts: dict[str, Any]) -> str:

@@ -52,6 +52,9 @@
 # 日志:
 #   - shell 自身的轮次/调度事件 → var/log/hourly_update.log
 #   - daily 批次的 backfill 输出 → var/log/daily_batch.log
+#   - run/loop 批次的 backfill 输出 → var/log/run_batch.log
+#   - 批次摘要（计数/警告/失败明细）→ var/run/last_batch_summary.json，
+#     合并进 var/run/daily_update.json（含报告生成结果）
 #   - 日报生成输出 → var/log/report.log（失败时同样落盘，便于排查）
 #   - Python pipeline 日志走 chronoforge 统一方案（CHRONOFORGE_LOG_FILE）：
 #     终端直连 TTY → rich 彩色渲染；同时全量 DEBUG 写 JSONL 轮转文件
@@ -72,6 +75,8 @@ WRITE_LOCK_DIR="$RUN_DIR/update-write.lock"
 # daily 批次完成状态：日报前置条件
 DAILY_STATUS_FILE="$RUN_DIR/daily_update.json"
 DAILY_BATCH_LOG="$LOG_DIR/daily_batch.log"
+RUN_BATCH_LOG="$LOG_DIR/run_batch.log"
+BATCH_SUMMARY_FILE="$RUN_DIR/last_batch_summary.json"
 REPORT_LOG="$LOG_DIR/report.log"
 # READY-006：1h 调度 → 窗口取调度周期 ×6（21600s = 6h）
 WINDOW_SECONDS="${WINDOW_SECONDS:-21600}"
@@ -168,17 +173,20 @@ on_interrupt() {
 # 返回 0 表示更新与图表均成功，非 0 时调用方决定退出还是继续调度。
 do_round() {
     log "=== 数据更新开始 (window=${WINDOW_SECONDS}s, args: $*) ==="
+    mkdir -p "$LOG_DIR" "$RUN_DIR"
+    rm -f "$BATCH_SUMMARY_FILE"
+    log "批次日志: $RUN_BATCH_LOG"
     local rc=0
     set +e
-    # stderr/stdout 直连终端（TTY → rich 彩色）；结构化日志由 Python 侧
-    # 自行写 CHRONOFORGE_LOG_FILE（JSONL），不再 tee。
+    # 终端保留 rich 输出，同时落盘 run/loop 批次日志（供报告与排查引用）
     "$UV_BIN" run python "$PROJECT_DIR/scripts/backfill_datasets.py" \
-        --window-seconds "$WINDOW_SECONDS" "$@"
-    rc=$?
+        --window-seconds "$WINDOW_SECONDS" \
+        --summary-json "$BATCH_SUMMARY_FILE" "$@" 2>&1 | tee -a "$RUN_BATCH_LOG"
+    rc=${PIPESTATUS[0]}
     set -e
     log "=== 数据更新结束 (rc=$rc) ==="
     if [ "$rc" -ne 0 ]; then
-        log "更新失败 (rc=$rc)，跳过图表更新"
+        log "更新失败 (rc=$rc)，跳过图表更新；失败明细见 $RUN_BATCH_LOG / $BATCH_SUMMARY_FILE"
         return "$rc"
     fi
     # run/loop 路径同样会更新 canonical DTS；这里补上派生重建，
@@ -249,13 +257,88 @@ countdown_to() {
 }
 
 # 写批次状态文件（原子替换：先写临时文件再 mv，避免报告读到半截 JSON）。
-# batch: daily / run；status: ok / partial / timeout / blocked / failed
+# batch: daily / run；status: ok / ok_with_warnings / partial / timeout / blocked / failed
+# 同时合并 backfill 写出的批次摘要（counts/warnings/failures）供报告与 UI 读取。
 write_batch_status() {
-    local batch="$1" status="$2" rc="$3" started="$4" finished="$5" tmp
-    tmp="$DAILY_STATUS_FILE.tmp.$$"
-    printf '%s' \
-        "{\"schema_version\":\"1.0\",\"batch\":\"$batch\",\"started_at\":\"$started\",\"finished_at\":\"$finished\",\"status\":\"$status\",\"exit_code\":$rc,\"sources\":\"${DAILY_SOURCES}\",\"window_seconds\":$WINDOW_SECONDS,\"timeout_seconds\":$BATCH_TIMEOUT_SECONDS}" > "$tmp"
-    mv "$tmp" "$DAILY_STATUS_FILE"
+    local batch="$1" status="$2" rc="$3" started="$4" finished="$5"
+    mkdir -p "$RUN_DIR"
+    "$UV_BIN" run python - "$DAILY_STATUS_FILE" "$batch" "$status" "$rc" \
+        "$started" "$finished" "$DAILY_SOURCES" "$WINDOW_SECONDS" \
+        "$BATCH_TIMEOUT_SECONDS" "$BATCH_SUMMARY_FILE" <<'PY'
+import json
+import os
+import sys
+from pathlib import Path
+
+(
+    status_file, batch, status, rc, started, finished, sources,
+    window, timeout, summary_file,
+) = sys.argv[1:11]
+data = {
+    "schema_version": "1.0",
+    "batch": batch,
+    "started_at": started,
+    "finished_at": finished,
+    "status": status,
+    "exit_code": int(rc),
+    "sources": sources,
+    "window_seconds": int(window),
+    "timeout_seconds": int(timeout),
+}
+summary_path = Path(summary_file)
+if summary_path.is_file():
+    try:
+        summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        summary = None
+    if isinstance(summary, dict):
+        for key in ("counts", "warnings", "failures"):
+            if key in summary:
+                data[key] = summary[key]
+        if summary.get("error"):
+            data["error"] = summary["error"]
+target = Path(status_file)
+tmp = target.with_name(f"{target.name}.tmp.{os.getpid()}")
+tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+os.replace(tmp, target)
+PY
+}
+
+# 补记日报生成结果到状态文件（report.exit_code / status）。
+record_report_result() {
+    local report_rc="$1"
+    [ -f "$DAILY_STATUS_FILE" ] || return 0
+    "$UV_BIN" run python - "$DAILY_STATUS_FILE" "$report_rc" <<'PY'
+import json
+import os
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+raw = sys.argv[2]
+try:
+    data = json.loads(path.read_text(encoding="utf-8"))
+except (OSError, ValueError):
+    raise SystemExit(0)
+if raw.isdigit():
+    rc = int(raw)
+    status = {0: "generated_or_skipped", 2: "degraded", 3: "failed"}.get(rc, "unknown")
+    data["report"] = {"exit_code": rc, "status": status}
+else:
+    data["report"] = {"exit_code": None, "status": raw}
+tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}")
+tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+os.replace(tmp, path)
+PY
+}
+
+# 读取 backfill 写出的批次摘要状态（ok / ok_with_warnings / failed；缺省 ok）。
+read_summary_status() {
+    local st="ok"
+    if [ -f "$BATCH_SUMMARY_FILE" ]; then
+        st="$("$UV_BIN" run python -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("status") or "ok")' "$BATCH_SUMMARY_FILE" 2>/dev/null || echo ok)"
+    fi
+    printf '%s' "$st"
 }
 
 # TGA 派生重建（canonical DTS → data/derived/tga_daily_balance）。
@@ -292,6 +375,7 @@ run_daily_report() {
 do_daily() {
     require_uv
     mkdir -p "$LOG_DIR" "$RUN_DIR"
+    rm -f "$BATCH_SUMMARY_FILE"
 
     local started finished rc=0 status=ok
     started="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
@@ -314,6 +398,7 @@ do_daily() {
         # shellcheck disable=SC2086 — DAILY_SOURCES 允许空格分隔的多个源
         batch_args+=(--sources $DAILY_SOURCES)
     fi
+    batch_args+=("--summary-json" "$BATCH_SUMMARY_FILE")
     batch_args+=("$@")
     set +e
     "$UV_BIN" run python "$PROJECT_DIR/scripts/backfill_datasets.py" \
@@ -342,7 +427,11 @@ do_daily() {
     if [ "$timed_out" -eq 1 ]; then
         status="timeout"
     elif [ "$rc" -eq 0 ]; then
-        status="ok"
+        # backfill 退出码 0 区分 ok / ok_with_warnings（PARTIAL 告警不阻断后续）
+        status="$(read_summary_status)"
+        if [ "$status" != "ok" ] && [ "$status" != "ok_with_warnings" ]; then
+            status="ok"
+        fi
         # TGA 派生属于数据更新（canonical → derived），随批次一起完成；
         # 失败只降级为 partial，报告仍可用旧 derived 并标注 as-of。
         if ! run_tga_reconstruct; then
@@ -352,12 +441,9 @@ do_daily() {
         fi
         # 图表失败不改变数据批次状态：状态文件必须写出，否则报告会误判为缺失
         run_plots || log "图表更新有失败项（不影响数据批次状态）"
-    elif [ "$rc" -eq 1 ]; then
-        status="partial"
-        log "daily 批次部分失败 (rc=1)，明细见 $DAILY_BATCH_LOG"
     else
         status="failed"
-        log "daily 批次失败 (rc=$rc)，明细见 $DAILY_BATCH_LOG"
+        log "daily 批次存在失败数据集 (rc=$rc)，明细见 $DAILY_BATCH_LOG / $BATCH_SUMMARY_FILE"
     fi
 
     release_write_lock
@@ -367,8 +453,9 @@ do_daily() {
     # 数据批次结束后立即生成日报，避免外部调度缺失时报告仍停留在旧数据
     local report_rc=0
     run_daily_report || report_rc=$?
+    record_report_result "$report_rc"
     if [ "$report_rc" -ne 0 ]; then
-        log "日报生成返回 rc=$report_rc（2=数据降级，3=生成失败），数据批次 rc=$rc"
+        log "日报生成返回 rc=${report_rc}（2=数据降级，3=生成失败），数据批次 rc=$rc"
     fi
     exit "$rc"
 }
@@ -398,19 +485,29 @@ do_once() {
     fi
     trap release_write_lock EXIT
 
-    local started finished rc=0 report_rc=0
+    local started finished rc=0 report_rc=0 status="ok"
     started="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
     do_round "$@" || rc=$?
     finished="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
     if [ "$rc" -eq 0 ]; then
-        write_batch_status "run" "ok" 0 "$started" "$finished"
+        status="$(read_summary_status)"
+        if [ "$status" != "ok" ] && [ "$status" != "ok_with_warnings" ]; then
+            status="ok"
+        fi
+        write_batch_status "run" "$status" 0 "$started" "$finished"
         run_daily_report || report_rc=$?
+        record_report_result "$report_rc"
         if [ "$report_rc" -ne 0 ]; then
-            log "日报生成返回 rc=$report_rc（2=数据降级，3=生成失败）"
+            log "日报生成返回 rc=${report_rc}（2=数据降级，3=生成失败）"
         fi
         if [ "$report_rc" -ge 3 ]; then
             rc="$report_rc"
         fi
+    else
+        # 硬失败不阻断状态落盘：UI 用一句话呈现失败数据集与 error_summary
+        write_batch_status "run" "failed" "$rc" "$started" "$finished"
+        record_report_result "not_run"
+        log "run 批次失败 (rc=$rc)，状态已写入 ${DAILY_STATUS_FILE}；明细见 $RUN_BATCH_LOG / $BATCH_SUMMARY_FILE"
     fi
     exit "$rc"
 }

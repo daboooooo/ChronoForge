@@ -74,6 +74,11 @@ GAP_CATEGORY_LABEL = {
     "needs_check": "源侧数据异常或批次问题（需查）",
 }
 
+# 核心序列关联的数据集：其源侧异常仍需逐条呈现，其余非核心噪音折叠计数。
+CORE_DATASETS: frozenset[str] = frozenset(
+    dataset for spec in SERIES_SPECS if spec.core for dataset in spec.datasets
+)
+
 
 def series_datasets(code: object) -> tuple[str, ...]:
     for spec in SERIES_SPECS:
@@ -191,6 +196,14 @@ def _next_step(category: str, gap: dict[str, object]) -> str:
             return f"确认该序列是否已注册采集；按矩阵下限 {expected} 应已可得"
         return f"等待下一次官方发布（矩阵下限 {expected}），无需人工干预"
     kind = str(gap.get("kind") or "")
+    if kind == "dataset_failed":
+        dataset_id = gap.get("dataset_id") or "该数据集"
+        if gap.get("enabled") is False:
+            return f"{dataset_id} 已停用，无需处理；如需恢复先确认上游 ticker/接口"
+        return (
+            f"检查 run_log 中 {dataset_id} 的 error_summary（如源端 ticker/接口变更）；"
+            "修复后重跑该 dataset，长期失败可按规则停用（保留历史分区）"
+        )
     if kind == "source_anomaly":
         return (
             "检查上游返回是否已修正；本地已丢弃坏行并保留上一有效观测，"
@@ -204,7 +217,10 @@ def _next_step(category: str, gap: dict[str, object]) -> str:
             "并核对 run 的 data_cutoff_date 是否跟得上最新 DTS"
         )
     if kind.startswith("batch_"):
-        return "检查 var/log/daily_batch.log 与 run_log 中的 PARTIAL/FAILED 数据集及退出码"
+        return (
+            "检查 var/log/daily_batch.log（daily 批次）或 var/log/run_batch.log"
+            "（run/loop 批次），并核对 run_log 中的 FAILED 数据集与 error_summary"
+        )
     return "检查上游与批次日志，确认是否为一次性异常"
 
 
@@ -223,10 +239,16 @@ def classify_gaps(
         kind = str(gap.get("kind") or "")
         if kind == "source_anomaly":
             category = "needs_check"
+            # 自动处理的非核心源侧异常（坏行已丢弃、保留上一有效值）在
+            # 呈现层折叠为计数；核心序列异常仍逐条展示。
+            gap["auto_handled"] = True
+            gap["collapse"] = str(gap.get("dataset_id") or "") not in CORE_DATASETS
         elif kind.startswith("series_"):
             linked = series_datasets(gap.get("series"))
             category = "needs_check" if any(d in anomaly_datasets for d in linked) \
                 else "await_release"
+        elif kind == "dataset_failed":
+            category = "needs_check"
         else:
             category = "needs_check"
         gap["category"] = category

@@ -219,7 +219,8 @@ def _health_reasons(facts: dict[str, Any], report_day: date) -> list[str]:
             )
     batch = facts.get("batch_status") or {}
     batch_status = str(batch.get("status") or "missing")
-    if batch_status not in {"success", "ok"}:
+    # ok_with_warnings（仅 PARTIAL 告警）属成功态，不触发降级
+    if batch_status not in {"success", "ok", "ok_with_warnings"}:
         reasons.append(f"最近批次状态 {batch_status}")
     finished = str(batch.get("finished_at") or "")[:10]
     if finished and finished < report_day.isoformat():

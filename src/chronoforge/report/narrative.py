@@ -621,6 +621,14 @@ def _novelty_bullets(facts: dict[str, Any]) -> list[str]:
 
 def _gap_text(gap: dict[str, Any]) -> str:
     kind = str(gap.get("kind") or "")
+    if kind == "dataset_failed":
+        head = (
+            f"{gap.get('dataset_id')} 已停用"
+            if gap.get("enabled") is False
+            else f"{gap.get('dataset_id')} 采集失败（{gap.get('status')}）"
+        )
+        error = str(gap.get("error_summary") or gap.get("detail") or "").strip()
+        return f"{head}：{error}" if error else head
     if kind == "source_anomaly":
         return (
             f"{gap['dataset_id']} 最近 {gap['count']} 条质量标记（{gap['last_at']}）"
@@ -640,6 +648,17 @@ def _gap_text(gap: dict[str, Any]) -> str:
             f"exit {gap.get('exit_code')}）：{gap.get('detail')}"
         )
     return f"{gap.get('label') or kind}：{gap.get('detail')}"
+
+
+def _collapsed_anomaly_line(items: list[dict[str, Any]]) -> str:
+    """把自动处理的非核心源侧异常折叠为一行（计数 + 少量示例 + 下一步）。"""
+    names = [str(g.get("dataset_id")) for g in items]
+    sample = f"：{'、'.join(names)}" if len(names) <= 3 else ""
+    step = items[0].get("next_step")
+    return (
+        f"非核心源侧异常已自动处理 {len(items)} 个数据集{sample}"
+        f"（本地已丢弃坏行并保留上一有效值）；下一步：{step}"
+    )
 
 
 def _gap_bullets(facts: dict[str, Any]) -> list[str]:
@@ -669,8 +688,16 @@ def _gap_bullets(facts: dict[str, Any]) -> list[str]:
             lines.append(f"{label}：无。")
             continue
         lines.append(f"{label}：{len(items)} 项。")
+        collapsed = [
+            g for g in items
+            if g.get("kind") == "source_anomaly" and g.get("collapse", True)
+        ]
         for gap in items:
+            if gap.get("kind") == "source_anomaly" and gap.get("collapse", True):
+                continue
             lines.append(f"{_gap_text(gap)}；下一步：{gap.get('next_step')}")
+        if collapsed:
+            lines.append(_collapsed_anomaly_line(collapsed))
     if not any(g.get("kind") == "source_anomaly" for g in facts.get("gaps", [])):
         lines.append("最近 30 天未记录 Q-NORM-SRC-ANOMALY 源侧异常。")
     return lines

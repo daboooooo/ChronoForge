@@ -3,14 +3,37 @@
 import { api } from "../api.js?v=m4r2";
 import { fmtBytes, fmtTime, h, statusSpan, table } from "../components.js?v=m4r2";
 
+function batchSummaryLine(batch) {
+  if (!batch) return "";
+  if (Array.isArray(batch.failures) && batch.failures.length) {
+    const parts = batch.failures.slice(0, 2).map((f) => {
+      const reason = String(f.error_summary || f.detail || f.status || "").trim();
+      const short = reason.length > 80 ? `${reason.slice(0, 80)}…` : reason;
+      return `${f.dataset_id}（${short}）`;
+    });
+    const more = batch.failures.length > 2 ? ` 等 ${batch.failures.length} 项` : "";
+    return `失败 ${batch.failures.length} 项：${parts.join("；")}${more}`;
+  }
+  if (Array.isArray(batch.warnings) && batch.warnings.length) {
+    return `警告 ${batch.warnings.length} 项（部分成功，不影响后续步骤）`;
+  }
+  if (batch.report && batch.report.exit_code != null) {
+    return `日报生成 exit ${batch.report.exit_code}`;
+  }
+  return "";
+}
+
 function dailyBatchBox(batch) {
   const rows = [];
   if (!batch) {
     rows.push(h("div", { class: "empty" }, ["var/run/daily_update.json 不存在（尚未执行过每日批次）"]));
   } else {
-    const stCls = batch.status === "ok" ? "ok" : batch.status === "timeout" ? "warn" : "err";
+    const stCls = batch.status === "ok" ? "ok"
+      : (batch.status === "ok_with_warnings" || batch.status === "timeout") ? "warn" : "err";
+    const summary = batchSummaryLine(batch);
     rows.push(table(["key", "value"], [
       h("tr", {}, [h("td", { class: "dim", text: "status" }), h("td", {}, [h("span", { class: stCls }, [`${batch.status} · exit ${batch.exit_code ?? "—"}（batch=${batch.batch ?? "—"}）`])])]),
+      summary ? h("tr", {}, [h("td", { class: "dim", text: "摘要" }), h("td", { class: Array.isArray(batch.failures) && batch.failures.length ? "err" : "" }, [summary])]) : null,
       h("tr", {}, [h("td", { class: "dim", text: "started / finished" }), h("td", { text: `${fmtTime(batch.started_at)} → ${fmtTime(batch.finished_at)}` })]),
       h("tr", {}, [h("td", { class: "dim", text: "sources" }), h("td", { text: batch.sources ?? "—" })]),
       h("tr", {}, [h("td", { class: "dim", text: "window / timeout" }), h("td", { text: `${batch.window_seconds ?? "—"}s / ${batch.timeout_seconds ?? "—"}s` })]),
@@ -70,7 +93,9 @@ function recentRunsBox(runs) {
 export async function render(root) {
   const o = await api.get("/api/overview");
   const batch = o.batch ?? {};
-  const stCls = batch.status === "ok" ? "ok" : batch.status ? "e" : "dim";
+  const stCls = batch.status === "ok" ? "ok"
+    : (batch.status === "ok_with_warnings" || batch.status === "timeout") ? "warn"
+    : batch.status ? "e" : "dim";
   root.append(
     h("div", { class: "hd" }, [
       h("h1", { text: "status · 总览" }),

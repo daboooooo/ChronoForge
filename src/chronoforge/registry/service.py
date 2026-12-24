@@ -35,6 +35,8 @@ DEFAULT_DISABLED_DATASETS: frozenset[str] = frozenset(
     {
         # OKX 已下架 XTESTA/USDT（2026-08），fetchOHLCV 每轮失败
         "CCXT:XTESTAUSDT:SPOT:OHLCV:1d",
+        # SoSoValue 已无 ARKB 标的（2026-12，ETF ticker not found: ARKB）
+        "sosovalue_etf_us_btc_ARKB_net_inflow",
     }
 )
 
