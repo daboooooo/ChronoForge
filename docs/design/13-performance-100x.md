@@ -289,9 +289,9 @@ payload 内部：`load_numbers_batch`（21 序列）3.13s + `load_number`（srf�
 | P0 | **L7 观测** + **L1**（cursor 窗口选择 + vintagedates 消除 + 元数据类级缓存） | 无 | fred 请求数减半以上；canonical 内容对拍 | ✅ 已实施（2026-12-24，验收数字见下） |
 | P1 | **L2 分区直读** + **L3 同进程合并**（不动 TGA 算法） | 无 | 报告 13→3s；产物逐字节 diff | ✅ 已实施（2026-12-25，验收数字见 §7.2） |
 | P2 | **L6 skip 推广**（yahoo 1d 启用 + 发布滞后类日程） | P0（请求数可观测） | 典型日数据段 0–30s；IU 套件扩展 | ✅ 已实施（2026-12-25，验收数字见 §7.3） |
-| P3 | **L3 TGA 增量** + **L5 ccxt 预检** + **L4 workers 再评估** | P1/P2 | TGA <1s；全量轮 15–30s；429=0 | 未开始 |
+| P3 | **L3 TGA 增量** + **L5 ccxt 预检** + **L4 workers 再评估** | P1/P2 | TGA <1s；全量轮 15–30s；429=0 | 🔨 进行中（L5 已实施 2026-12-25，验收见 §7.4；L3 TGA / L4 未开始） |
 
-P0+P1 完成后 daily 已达 ~25–40s（7–11×）；P2 是典型日 100× 的决定项；P3 收全量轮口径。
+P0+P1 完成后 daily 已达 ~25–40s（7–11×）；P2 是典型日 100× 的决定项；P3 收全量轮口径（L5 已把 ccxt 段 551.9s → 6.6s，全量轮 688.5s → 73.5s）。
 
 ### 7.1 P0 实施注记（2026-12-24）
 
@@ -363,6 +363,33 @@ P0+P1 完成后 daily 已达 ~25–40s（7–11×）；P2 是典型日 100× 的
 - **测试**：unit `test_freshness.py` +12（slack 1 + `TestReleaseLag` 7 含宽限边界 + `TestNextReleaseSkip` 4）；integration `test_release_lag_skip.py` 9 用例（RL-I01~09：日程 skip/coverage 拉回/fail-open/源级双条件/cursor 重放/yahoo 批次放行与无 checkpoint）；全量回归 **3463 passed，3 failed**（`test_register_ccxt_spec` 存量，同 §7.1/§7.2）；ruff P2 改动文件 0 违规（全仓 64 错均为存量：docs/USD_Liquidity + export_data.py + run_report_chain.py）。
 
 **结论**：典型日（fred 无发布日 + yahoo 已收盘）数据段请求 249 → **4**（2 个 fail-open 序列）；L6 落地，P3 收 ccxt 段（L5）与全量轮口径。
+
+## 7.4 P3 实施注记 — L5（2026-12-25）
+
+**范围（§4 L5 两个子项 + 分区键错位修复）**：
+1. **ccxt 分区键推导（大头）**：`models/reference.py` `parse_ccxt(exchange, symbol, market_type)`（新，与 `CcxtBridgeConnector.normalize` 写盘 market_id 同构——去斜杠、保留原始大小写、swap→FUTURES）；`pipeline/runner.py` `_fresh_last_open_time()` 加 ccxt 分支（同 yahoo `parse_yahoo` 特例）；FetchStage D12 skip 对 ccxt 取 `slack_s=T`（日线 bar 按交易所收盘时刻入库 21:00/00:00 UTC，07:40 UTC 日批后库内最新 open=上一根日线 → C+T≈上一根收盘时刻，slack=T 判据等价「最新已入库会话 ≥ 前日」，缺口两日以上仍 fetch；event_time 即真实 open 无截断，与 yahoo 语义一致）。此错位自 D12 loop 上线即存在（ccxt 在 loop 生产从未 skip 过，P2 修 yahoo 时留 ccxt 给 P3）；
+2. **双限流合一 + 共享桶分键**：`connectors/ccxt_bridge.py` `enableRateLimit=False`（ccxt 内部 RateLimiter 桶与 wiring 共享桶叠加 = 双重限速白等；连接器内 `_rate_limiter.acquire` 在每处 fetchOHLCV/fetchTrades/fetchTicker 调用点已就位）+ 连接器新增 `limiter_key` 属性；`wiring.py` `_bind_shared_rate_limiter` 按 `limiter_key` 分键（ccxt 按 exchange——binance 20/s 与 okx 10/s 同源单键会因 rate 参数不同反复重建桶并互相抢令牌；其余源无该属性按 source_id 单键，行为不变）；
+3. **源级 health 预检**：`scripts/backfill_datasets.py` `_ccxt_health_gate()`——对本轮涉及的每个 ccxt exchange 各做一次 `load_markets` 探活（复用连接器现成 `health()`），不可达则该 exchange 全部 dataset 记 CANCELLED 占位（并入 records → 报告/摘要可见，rc 计入 failed），下轮 loop 重试 + 既有 dataset 熔断语义不变；`--no-ccxt-health-check` 关闭。探活失败即跳过无重试（fetch 路径本身有 retry_max 退避，预检再重试只是把同一份超时成本翻倍；单 exchange 最坏 ~30s timeout 契约，远小于 200 dataset 各自超时总量）——12-08 §4「配套快赢」原文方案。
+
+**实施期发现**：
+- **写盘 market_id 的 symbol 段保留原始大小写**（`symbol.replace('/','')` 不 `.upper()`，futures 保留 `:`）——`parse_ccxt` 的 entity_id 段 `.upper()` 归一但 market_id 段不转换；生产清单 ticker 本身大写故一致，测试用显式断言锁定口径（分区目录名大小写敏感）；
+- `test_backfill_parallel.py` 子集运行缺 `scripts` 包路径（全量跑靠同 session 其他测试注入）——加 `test_due_selection.py` 同款项目根引导，消除顺序依赖；
+- C1 搭车：`test_register_ccxt_spec` 3 个存量失败（多 interval 改造后 builder 返回 `list[dict]`，测试仍按单 dict 断言）→ `(spec,) =` 解包修复。
+
+**验收（真实数据，2026-12-25）**：
+
+| 指标 | 改造前（同构全量轮） | 改造后 | 判定 |
+|---|---|---|---|
+| ccxt 段（203 datasets） | 551.9s（每轮全量重拉，skipped_fresh 0） | **6.6s，202 skip + 1 真回补** | ✅ −99% |
+| 未 skip 的 1 条 | — | `CCXT:MOVRUSDT`（库内最新 12-22，落后 3 天，C+3T ≤ now）→ 正确回补 5 chunk | ✅ 判定边界精确 |
+| 全量轮（351 datasets） | 688.5s（skipped_fresh 112） | **73.5s，351 SUCCESS 0 错误，skipped_fresh 314**（ccxt 202 + fred 91 + yahoo 21） | ✅ −89% |
+| health 预检（真实 binance/okx） | — | 各一次 load_markets（2.9s / 1.2s）通过，0 跳过 | ✅ |
+| 4h × 3（BTC/ETH/SOL） | — | 最新 open=12-25T00:00 → C+T+slack > now → skip（收盘滞后在 slack 内） | ✅ |
+| 回归 | — | 全量 **3483 passed + 8 skipped，0 failed**（含 C1 修复的 3 个存量）；ruff 改动文件 0 违规 | ✅ |
+
+**测试**：unit `test_parser_yahoo.py` +7（parse_ccxt 基本/swap/大小写/失败）；integration `test_release_lag_skip.py` +2（RL-I10 ccxt 批次放行 skip / RL-I11 覆盖落后 fetch）+ `test_ccxt_bridge.py` +3（enableRateLimit 关闭 / 显式开启 / limiter_key 分键）+ `test_cli.py` +1（ccxt 双 exchange 分桶不重建）；`test_backfill_parallel.py` +4（gate 全过 / 不可达整源跳过 / 无 ccxt noop / run_backfill 集成 + summary 计数）；`test_register_ccxt_spec.py` C1 修复。
+
+**结论**：典型日全量轮 ccxt 段 551.9s → 6.6s（−99%），全量轮 688.5s → 73.5s（−89%）；429=0（0 请求即无限流压力）。余量：TGA 深度增量（B3）与 workers 再评估（B2）留 P3 剩余两行；典型日 73.5s 中大头已是非 klines 源（sosovalue/treasury/coinmetrics/alternative 等 37 个真 fetch dataset 的发布滞后类），属 L6 边界与 §8 克制范围。
 
 ---
 
