@@ -45,8 +45,9 @@ def test_fixture_source_fetches_normalizes_and_publishes(
     row = h.runner.run(make_job())
 
     # fetch：回退一根 K 线 + 分页推进到 fixture 末根 closeTime+1ms
+    # （窗口 start = JOB_START − 3×1m overlap = 07-02 23:57，连接器再回退 1m）
     expected_start = str(
-        to_epoch_milliseconds(datetime(2017, 7, 2, 22, 59))
+        to_epoch_milliseconds(datetime(2017, 7, 2, 23, 56))
     )
     assert len(requests) == 2
     assert str(requests[0].url.params["startTime"]) == expected_start
@@ -134,9 +135,9 @@ def test_incremental_run_starts_from_checkpoint_and_upserts(
         make_job(mode="incremental", start=None, end=NEXT_JOB_END)
     )
 
-    # 增量窗口 = checkpoint - overlap(3600s)，connector 再回退一根 1m K 线
+    # 增量窗口 = checkpoint - overlap(3×1m=180s)，connector 再回退一根 1m K 线
     expected_start = str(
-        to_epoch_milliseconds(datetime(2017, 7, 2, 23, 59))
+        to_epoch_milliseconds(datetime(2017, 7, 3, 0, 56))
     )
     assert len(requests) == 4
     assert str(requests[2].url.params["startTime"]) == expected_start

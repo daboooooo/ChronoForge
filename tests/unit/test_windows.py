@@ -695,30 +695,30 @@ class TestIntervalAwareChunkSize:
         )
 
     def test_1d_chunk_covers_whole_span(self) -> None:
-        """1d → chunk=200 天：59 天跨度（含 1h overlap）单 chunk 覆盖。"""
+        """1d → chunk=200 天：59 天跨度（含 3×1d overlap）单 chunk 覆盖。"""
         job = self._job("1d")
         chunks = plan_chunks(job, None, make_dt(12, 0))
         assert len(chunks) == 1
-        assert chunks[0].start == job.start - timedelta(hours=1)  # overlap
+        assert chunks[0].start == job.start - timedelta(days=3)  # D12: 3 bars
         assert chunks[0].end == job.end
 
     def test_1h_chunk_is_200_hours(self) -> None:
-        """1h → chunk=200h：起点含 overlap 共 1417h → 8 chunks 无缝衔接。"""
+        """1h → chunk=200h：起点含 3×1h overlap 共 1419h → 8 chunks 无缝衔接。"""
         job = self._job("1h")
         chunks = plan_chunks(job, None, make_dt(12, 0))
         assert len(chunks) == 8
-        assert chunks[0].start == job.start - timedelta(hours=1)
+        assert chunks[0].start == job.start - timedelta(hours=3)
         assert chunks[0].end - chunks[0].start == timedelta(hours=200)
         for prev, nxt in zip(chunks, chunks[1:], strict=False):
             assert nxt.start == prev.end  # 无缝衔接
         assert chunks[-1].end == job.end
 
     def test_4h_chunk_is_800_hours(self) -> None:
-        """4h → chunk=800h：起点含 overlap 共 1417h → 2 chunks 无缝衔接。"""
+        """4h → chunk=800h：起点含 3×4h overlap 共 1428h → 2 chunks 无缝衔接。"""
         job = self._job("4h")
         chunks = plan_chunks(job, None, make_dt(12, 0))
         assert len(chunks) == 2
-        assert chunks[0].start == job.start - timedelta(hours=1)
+        assert chunks[0].start == job.start - timedelta(hours=12)
         assert chunks[0].end - chunks[0].start == timedelta(hours=800)
         for prev, nxt in zip(chunks, chunks[1:], strict=False):
             assert nxt.start == prev.end

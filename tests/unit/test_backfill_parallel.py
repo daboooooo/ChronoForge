@@ -242,6 +242,7 @@ class TestBackfillExitSemantics:
         assert summary["counts"]["failed"] == 0
         assert [w["dataset_id"] for w in summary["warnings"]] == ["ds_2"]
         assert summary["failures"] == []
+        assert summary["sources"] == ["src_a", "src_b"]
 
     def test_hard_failure_exit_one_with_error_summary(
         self, _patched_env: dict, tmp_path: Path, capsys: pytest.CaptureFixture
@@ -272,3 +273,40 @@ class TestBackfillExitSemantics:
         assert summary["counts"]["failed"] == 1
         assert summary["failures"][0]["dataset_id"] == "ds_3"
         assert "ETF ticker not found: ARKB" in summary["failures"][0]["error_summary"]
+
+
+def test_partial_record_keeps_partial_success_error_summary(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """PARTIAL 记录必须保留 PARTIAL_SUCCESS 窗口的 error_summary 作为警告原因。"""
+    import scripts.backfill_datasets as bdf
+
+    class FakeRunner:
+        def __init__(self, ctx_factory):  # noqa: ARG002
+            pass
+
+        def run_windowed(self, job, window_seconds=None, progress=None):  # noqa: ARG002
+            return [
+                types.SimpleNamespace(
+                    run_id="r1",
+                    status="PARTIAL_SUCCESS",
+                    output_count=10,
+                    error_count=1,
+                    error_summary="normalize source anomaly: reasons={'invalid_bar': 1}",
+                )
+            ]
+
+    class FakeConnector:
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(bdf, "PipelineRunner", FakeRunner)
+    monkeypatch.setattr(bdf, "classify_results", lambda results: "PARTIAL")  # noqa: ARG005
+    monkeypatch.setattr(bdf, "build_connector", lambda *a, **kw: FakeConnector())
+    settings = types.SimpleNamespace(data_dir=str(tmp_path))
+    record = bdf.backfill_one(
+        MagicMock(), settings, _ds(1), datetime(2026, 1, 1), datetime(2026, 1, 2),
+        86400,
+    )
+    assert record["status"] == "PARTIAL"
+    assert "invalid_bar" in record["error_summary"]

@@ -408,6 +408,7 @@ def backfill_one(
         "elapsed": 0.0,
         "detail": "",
         "error_summary": "",
+        "skipped_fresh": False,
         "runs": [],
     }
     connector = build_connector(ds["source_id"], settings, ds["params"])
@@ -452,13 +453,23 @@ def backfill_one(
         )
         record["output_count"] = sum(r.output_count for r in results)
         record["error_count"] = sum(r.error_count for r in results)
+        # D13 L6：freshness skip 留痕——全部窗口 SUCCESS 且 0 输入/0 请求/
+        # 仅 skipped_fresh 警告（状态仍为 SUCCESS，summary 单独计数）
+        record["skipped_fresh"] = bool(results) and all(
+            r.status == "SUCCESS"
+            and r.input_count == 0
+            and r.output_count == 0
+            and r.request_count == 0
+            and r.warning_count >= 1
+            for r in results
+        )
         record["runs"] = [
             (str(r.run_id), str(r.status), int(r.output_count), int(r.error_count))
             for r in results
         ]
         error_parts = list(dict.fromkeys(
             str(r.error_summary) for r in results
-            if r.status not in _OK_STATUSES and getattr(r, "error_summary", None)
+            if r.status != "SUCCESS" and getattr(r, "error_summary", None)
         ))
         record["error_summary"] = "; ".join(error_parts)[:2000]
     except Exception as e:
@@ -536,10 +547,12 @@ def print_report(
 
     print(f"\n{'-' * 70}")
     print("汇总:")
+    fresh_count = sum(1 for r in records if r.get("skipped_fresh"))
     print(f"  dataset: 已更新 {len(records)} 个 | " + " | ".join(
         f"{k} {v}" for k, v in sorted(status_counter.items())
     ))
-    print(f"          未更新（未到期）{len(skipped)} 个")
+    print(f"          未更新（未到期）{len(skipped)} 个"
+          f" | freshness skip {fresh_count} 个")
     print(
         f"  窗口: {windows_ok}/{total_windows} 成功"
         f" | 输出 chunk {total_output} | 错误 {total_errors}"
@@ -617,11 +630,15 @@ def build_batch_summary(
         "warnings": 0,
         "failed": 0,
         "skipped": len(skipped),
+        "skipped_fresh": 0,
     }
     for r in records:
         status = r.get("status")
         if status == "SUCCESS":
-            counts["ok"] += 1
+            if r.get("skipped_fresh"):
+                counts["skipped_fresh"] += 1
+            else:
+                counts["ok"] += 1
         elif status == "COVERED":
             counts["covered"] += 1
         elif status in _WARN_STATUSES:
@@ -636,11 +653,15 @@ def build_batch_summary(
         batch_status = "ok_with_warnings"
     else:
         batch_status = "ok"
+    sources = sorted({
+        str(r.get("source_id")) for r in records if r.get("source_id")
+    })
     summary: dict[str, Any] = {
         "schema_version": "1.0",
         "status": batch_status,
         "exit_code": int(exit_code),
         "finished_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "sources": sources,
         "counts": counts,
         "warnings": warnings,
         "failures": failures,

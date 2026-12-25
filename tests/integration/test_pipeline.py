@@ -5,11 +5,11 @@
 FakeConnector 不触网，按窗口生成小时级 OHLCV payload（半开区间 [start, end)，
 与 cursor exclusive 语义一致，chunk 间无重叠 → 快乐路径零质量 findings）。
 
-窗口基准（binance_spot_klines：overlap=3600s，chunk=86400s）：
+窗口基准（binance_spot_klines：D12 bar 数 overlap=3×1m=180s，chunk=86400s）：
 - backfill start=2024-01-01 00:00, end=2024-01-03 23:00
-  → 3 chunks：[12-31 23:00,01-01 23:00) / [01-01 23:00,01-02 23:00) /
-    [01-02 23:00,01-03 23:00)，每 chunk 24 行，全量 72 行
-- CHUNK1_END = 2024-01-01T23:00:00（第 1 chunk 右界）
+  → 3 chunks：[12-31 23:57,01-01 23:57) / [01-01 23:57,01-02 23:57) /
+    [01-02 23:57,01-03 23:00)，每 chunk 24 行，全量 72 行
+- CHUNK1_END = 2024-01-01T23:57:00（第 1 chunk 右界）
 - FULL_CURSOR = 2024-01-03T23:00:00（全量成功终态 cursor）
 """
 
@@ -54,7 +54,7 @@ SOURCE_ID = "binance"
 MARKET_ID = "BINANCE:BTCUSDT:SPOT"
 JOB_START = datetime(2024, 1, 1, 0, 0)
 JOB_END = datetime(2024, 1, 3, 23, 0)
-CHUNK1_END = "2024-01-01T23:00:00"
+CHUNK1_END = "2024-01-01T23:57:00"
 FULL_CURSOR = "2024-01-03T23:00:00"
 # 全量成功 run 的聚合计数（fetch/raw_append/validate 各 3 + 72×3 行级 stage）
 FULL_INPUT = 225
@@ -940,7 +940,11 @@ def test_tcp011b_partial_duplicate_extension(tmp_stores, monkeypatch) -> None:
     """TC-P-011b 部分重复：先短窗（2 chunk）再全量 → inserted=24 / updated=48。"""
     h = _harness(tmp_stores, monkeypatch, "tcp011b")
     job_short = AcquisitionJob(
-        DS_ID, start=JOB_START, end=datetime(2024, 1, 2, 23, 0), mode="backfill"
+        DS_ID,
+        start=JOB_START,
+        end=datetime(2024, 1, 2, 23, 0),
+        mode="backfill",
+        params={"symbol": "BTCUSDT", "interval": "1m"},
     )
     row1 = h.runner.run(job_short)
     assert row1.status == "SUCCESS"
@@ -1046,8 +1050,15 @@ def test_drift_findings_persisted_to_quality_flags(tmp_stores, monkeypatch) -> N
     assert h.runner.run(_make_job()).status == "SUCCESS"
 
     # 第二次连接器价格 +100，增量窗口重写同 nk 记录 → 值漂移
+    # （params interval=1m → overlap 3×1m，增量窗恰好命中既有行）
     h.connectors[DS_ID] = FakeConnector(price_offset=100.0)
-    job_inc = AcquisitionJob(DS_ID, start=None, end=JOB_END, mode="incremental")
+    job_inc = AcquisitionJob(
+        DS_ID,
+        start=None,
+        end=JOB_END,
+        mode="incremental",
+        params={"symbol": "BTCUSDT", "interval": "1m"},
+    )
     row2 = h.runner.run(job_inc)
     assert row2.status == "SUCCESS"
     can2 = _stage_results(h.ctxs[1])["canonical"]
@@ -1247,7 +1258,8 @@ def test_ready001_window_coverage_and_status(tmp_stores, monkeypatch) -> None:
     assert len(_canonical_rows(h.data_dir)) == 72
 
     ivs = sorted((c.start, c.end) for c in h.connectors[DS_ID].fetch_calls)
-    assert ivs[0][0] == JOB_START - timedelta(hours=1)  # 起点 = start - overlap
+    # 起点 = start - overlap（D12：3×1m=180s）
+    assert ivs[0][0] == JOB_START - timedelta(seconds=180)
     assert ivs[-1][1] == JOB_END  # 终点 = end
     for (s1, e1), (s2, e2) in zip(ivs, ivs[1:], strict=False):
         assert s2 <= e1  # 无缝（≤ 允许 overlap 重复）
@@ -1335,8 +1347,9 @@ def test_ready001_resume_after_window_failure(tmp_stores, monkeypatch) -> None:
     calls = h.connectors[DS_ID].fetch_calls
     # R2-04：首入 8（失败 chunk 含 5 次重试）+ 重入 3（窗口2 2 chunk + 窗口3 1 chunk）
     assert len(calls) == 8 + 3
-    assert calls[0].start == datetime(2023, 12, 31, 23, 0)  # 首入：start - overlap
-    assert calls[8].start == datetime(2024, 1, 1, 23, 0)  # 重入首 chunk：checkpoint 起的 overlap 窗
+    assert calls[0].start == datetime(2023, 12, 31, 23, 57)  # 首入：start - overlap(180s)
+    # 重入首 chunk：checkpoint 起的 overlap 窗
+    assert calls[8].start == datetime(2024, 1, 1, 23, 57)
     assert len(_canonical_rows(h.data_dir)) == 72
     assert _canonical_values(_canonical_rows(h.data_dir)) == expected  # 无重复无遗漏
 

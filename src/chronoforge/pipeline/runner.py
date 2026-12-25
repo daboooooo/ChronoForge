@@ -33,6 +33,7 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Literal, Protocol, cast, runtime_checkable
 
 import structlog
@@ -55,6 +56,8 @@ from chronoforge.connectors.normalize_stats import (
 )
 from chronoforge.connectors.retry import retry
 from chronoforge.models.enums import CanonicalType
+from chronoforge.models.market import interval_seconds
+from chronoforge.models.reference import parse_yahoo
 from chronoforge.pipeline.cursor import advance_chunks
 from chronoforge.pipeline.state import RunStatus
 from chronoforge.pipeline.windows import (
@@ -62,17 +65,66 @@ from chronoforge.pipeline.windows import (
     Chunk,
     ChunkResult,
     _parse_cursor,
+    needs_update,
+    next_release_skip,
+    overlap_bars,
     plan_chunks,
+    release_coverage_field,
+    release_lag_days,
+    release_lag_skip,
     resolve_window_span,
     windowed_base,
 )
 from chronoforge.quality import rules as quality_rules
 from chronoforge.quality.report import GapContext, QualityFinding
 from chronoforge.storage.base import CanonicalStore, natural_key
+from chronoforge.storage.canonical import latest_open_time
 from chronoforge.storage.meta import MetaStore, RunRow
 from chronoforge.storage.raw import RawRef, RawStore, _BatchItem
 
 logger = structlog.get_logger()
+
+# D13 L6：fred 序列级 release 日程缓存（scripts/build_fred_release_calendar.py
+# 构建 → var/run/，hourly_update.sh 批次前刷新；文件缺失/损坏/序列无归属 →
+# 不判定，fail-open fetch）。锚定项目根（与 report/facts.py 的 var/run 惯例
+# 一致）——不能拼 data_dir：调度脚本写 var/run/，data_dir 是 data/。
+_FRED_RELEASE_CALENDAR_FILE = (
+    Path(__file__).resolve().parents[3] / "var" / "run" / "fred_release_calendar.json"
+)
+_fred_calendar_cache: dict[str, object] = {"path": None, "loaded_at": None, "series": {}}
+
+
+def _fred_next_release(ctx: RunContext, series_id: str) -> datetime | None:
+    """fred 序列的最近发布日（日程缓存 last_release）；无日程/无归属返回 None。
+
+    缓存按文件 mtime 失效（重建脚本原子替换文件）。日程日期为发布日
+    （naive，T00:00）；last_release 为最近一次发布日。
+    """
+    path = _FRED_RELEASE_CALENDAR_FILE
+    cache = _fred_calendar_cache
+    try:
+        mtime = path.stat().st_mtime
+    except OSError:
+        return None
+    if cache.get("path") != str(path) or cache.get("loaded_at") != mtime:
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            series = raw.get("series", {})
+        except (OSError, ValueError):
+            series = {}
+        cache["path"] = str(path)
+        cache["loaded_at"] = mtime
+        cache["series"] = series if isinstance(series, dict) else {}
+    entry = cache["series"].get(series_id)
+    if not isinstance(entry, dict):
+        return None
+    last_release = entry.get("last_release")
+    if not last_release:
+        return None
+    try:
+        return datetime.fromisoformat(str(last_release))
+    except ValueError:
+        return None
 
 # 熔断阈值（架构 08 §3：同 dataset 连续 FAILED 上限 N=3）
 _CIRCUIT_THRESHOLD = 3
@@ -233,6 +285,9 @@ class FetchStage:
     """Stage 1：窗口拆分 + 连接器逐 chunk 拉取（流式缓冲，D05 §1/§5.2）。
 
     - checkpoint 取自 meta.get_checkpoint → plan_chunks（now = job.end 或 utcnow）
+    - D12 §2/§5：bar 数 overlap 类 incremental run 前置 freshness 判定——
+      本地最后一根 bar 收盘后尚无新 bar 收盘（C + T > now）→ 0 chunk、
+      留痕 skipped_fresh（warning_count + 结构化日志）、cursor 不动
     - 空 chunks 直接返回（空结果 = 正常 0 行）
     - 逐 chunk 调 connector.fetch 并即时缓冲（不积压 API 分页）
     - R2-04（D05 §1「chunk 级重试耗尽」）：TransportError/RateLimitError 经
@@ -260,6 +315,59 @@ class FetchStage:
         ctx._checkpoint_before = result.checkpoint_before
 
         now = job.end or datetime.now(UTC).replace(tzinfo=None)
+
+        # D12 §2/§5：freshness 前置判定——bar 数 overlap 类（klines）run 在
+        # plan_chunks 前查本地最后一根 open_time；C + T > now → 尚无新
+        # bar 收盘，本轮不产 Chunk、留痕 skipped_fresh、cursor 不动。
+        # D13 L6：批次路径（mode=backfill）在 checkpoint 非空（续跑轮）时
+        # 同样放行判定——首回填（无 checkpoint）不判定。
+        last_open = self._fresh_last_open_time(ctx, job)
+        if last_open is not None:
+            interval_s = interval_seconds(str(job.params["interval"]))
+            # yahoo 1d slack：event_time 归一为交易日 00:00（开市 14:30 被
+            # 截断）且 normalize 未收盘判据 open+T → 库内最新 bar 恒落后
+            # 一个批次日，C+2T 对 07:40 UTC 日批恒差截断量（run2 实测：
+            # 库内最新 12-23、源侧已有 12-24 却每轮 fetch）。slack=T 见
+            # needs_update docstring；ccxt 等 event_time 即真实 open 不加。
+            slack = interval_s if ctx.source_id == "yahoo" else 0
+            if not needs_update(last_open, interval_s, now, slack_s=slack):
+                ctx._final_cursor = result.checkpoint_before
+                result.checkpoint_after = result.checkpoint_before
+                result.warning_count += 1  # skipped_fresh 留痕（run_log 可观测）
+                logger.info(
+                    "pipeline.skipped_fresh",
+                    run_id=ctx.run_id,
+                    dataset_id=ctx.dataset_id,
+                    reason="bar_freshness",
+                    last_open_time=last_open.isoformat(),
+                    checkpoint=result.checkpoint_before,
+                )
+                return result
+
+        # D13 L6：发布滞后类 freshness skip（与 D12 同构）——「最新可能发布
+        # ≤ 本地覆盖」→ skip。两条路径：
+        # - fred：序列级 release 日程（scripts/build_fred_release_calendar.py
+        #   构建的 var/run/fred_release_calendar.json）→ next_release_skip；
+        # - 其余滞后源（nyfed/sosovalue/treasury_*）：源级 lag 窗口
+        #   （release_lag_days）+ 本地覆盖点 → release_lag_skip。
+        # 判定输入：registry 行有 canonical_type/entity_id 且类型有发布时刻
+        # 覆盖列、checkpoint 非空；coverage 从 entity 分区读 max(覆盖列)
+        # （无分区 → None → fetch，fail-open）。
+        release_skip = self._release_lag_skip(ctx, job, result.checkpoint_before, now)
+        if release_skip is not None:
+            ctx._final_cursor = result.checkpoint_before
+            result.checkpoint_after = result.checkpoint_before
+            result.warning_count += 1  # skipped_fresh 留痕（run_log 可观测）
+            logger.info(
+                "pipeline.skipped_fresh",
+                run_id=ctx.run_id,
+                dataset_id=ctx.dataset_id,
+                reason="release_lag",
+                coverage=release_skip.isoformat(),
+                checkpoint=result.checkpoint_before,
+            )
+            return result
+
         chunks = plan_chunks(
             job, result.checkpoint_before, now,
             chunk_bars=ctx.settings.ohlcv_chunk_bars,
@@ -352,6 +460,100 @@ class FetchStage:
                     warning=update.warning,
                 )
         return result
+
+    @staticmethod
+    def _fresh_last_open_time(
+        ctx: RunContext, job: AcquisitionJob
+    ) -> datetime | None:
+        """D12 §2 的 O：本地最后一根 bar 的 open_time（从存储读，不从 cursor 推算）。
+
+        仅 bar 数 overlap 类（klines）且 checkpoint 非空（续跑轮——D13 L6
+        批次路径 mode=backfill 同样放行）的 run 查询；以下情形返回 None
+        （不判定，走既有 plan_chunks 路径）：无 checkpoint（首次 backfill）/
+        配置无 bar 数 overlap / interval 缺失或非法 / dataset_registry 无行
+        （或无 canonical_type/entity_id）/ 本地无该 entity 分区数据。
+        """
+        if ctx._checkpoint_before is None or overlap_bars(job.dataset_id) is None:
+            return None
+        raw_interval = job.params.get("interval")
+        if raw_interval is None:
+            return None
+        try:
+            interval_seconds(str(raw_interval))
+            row = ctx.meta.connection.execute(
+                "SELECT canonical_type, entity_id FROM dataset_registry "
+                "WHERE dataset_id = ?",
+                (ctx.dataset_id,),
+            ).fetchone()
+        except ValueError:
+            return None
+        if row is None or not row[0] or not row[1]:
+            return None
+        try:
+            ctype = CanonicalType(str(row[0]))
+        except ValueError:
+            return None
+        # canonical entity 分区键 = natural_key[0] 列值（CanonicalStage 按
+        # 记录该列分组写盘）：klines 类是 market_id（yahoo 形如
+        # YAHOO:{SYM}:SPOT），而 registry entity_id 是裸 symbol——直接用
+        # registry 值会查不到分区（run2 实测教训）。parse_yahoo 单点推导；
+        # 其余源分区键与 entity_id 一致（NUMBER/FLOW/treasury 实测对齐）。
+        entity_id = str(row[1])
+        if ctx.source_id == "yahoo":
+            entity_id = parse_yahoo(str(job.params.get("symbol") or entity_id))[2]
+        return latest_open_time(
+            str(ctx.settings.data_dir),
+            ctype,
+            entity_id,
+            interval=str(raw_interval),
+        )
+
+    @staticmethod
+    def _release_lag_skip(
+        ctx: RunContext,
+        job: AcquisitionJob,
+        checkpoint_before: str | None,
+        now: datetime,
+    ) -> datetime | None:
+        """D13 L6 发布滞后类判定入口：命中 skip 返回 coverage，否则 None。
+
+        前置（缺一即不判定）：源接入 _RELEASE_LAG_DAYS / checkpoint 非空 /
+        registry 行有 canonical_type+entity_id / 类型有发布时刻覆盖列 /
+        cursor 可解析。coverage 为 None（无本地覆盖）→ fetch（fail-open）。
+        fred 走序列级日程（next_release_skip），其余滞后源走源级 lag 窗口
+        （release_lag_skip）。
+        """
+        lag_days = release_lag_days(ctx.source_id)
+        if lag_days is None or checkpoint_before is None:
+            return None
+        row = ctx.meta.connection.execute(
+            "SELECT canonical_type, entity_id FROM dataset_registry "
+            "WHERE dataset_id = ?",
+            (ctx.dataset_id,),
+        ).fetchone()
+        if row is None or not row[0] or not row[1]:
+            return None
+        field = release_coverage_field(str(row[0]))
+        if field is None:
+            return None
+        try:
+            ctype = CanonicalType(str(row[0]))
+            cursor = _parse_cursor(checkpoint_before)
+        except ValueError:
+            return None
+        coverage = latest_open_time(
+            str(ctx.settings.data_dir), ctype, str(row[1]), time_field=field
+        )
+        if ctx.source_id == "fred":
+            next_release = _fred_next_release(ctx, str(row[1]))
+            if next_release is None:
+                return None  # 无日程（缓存缺失/序列无归属）→ fail-open
+            if next_release_skip(next_release, coverage, cursor, now):
+                return coverage
+            return None
+        if release_lag_skip(coverage, cursor, lag_days, now):
+            return coverage
+        return None
 
 
 # ---------------------------------------------------------------------------

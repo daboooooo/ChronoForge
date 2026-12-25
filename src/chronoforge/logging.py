@@ -59,6 +59,7 @@ EVENT_VOCABULARY: frozenset[str] = frozenset(
         "pipeline.circuit_half_open",  # R2-01：冷却期届满 half-open 探测发射点
         "pipeline.chunk_failed",
         "pipeline.empty_history_chunk",  # R2-05：历史区间空 chunk 可观测
+        "pipeline.skipped_fresh",  # D12：freshness 判定跳过本轮下载
         # connector 域
         "connector.retry",
         "connector.normalize_skip",
@@ -70,6 +71,8 @@ EVENT_VOCABULARY: frozenset[str] = frozenset(
         "report.generated",
         "report.data_build_failed",
         "report.skipped_non_trading_day",
+        "report.skipped_up_to_date",  # 非交易日回补对象已存在，无需生成（exit 0）
+        "report.backfill_last_trading_day",  # 非交易日默认回补上一交易日缺失日报
         "report.write_failed",
         "report.pruned",
         "report.degraded_health",  # 数据陈旧/批次异常导致降级产出（exit 2）

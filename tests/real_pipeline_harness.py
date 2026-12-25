@@ -31,7 +31,7 @@ DS_ID = "binance_spot_klines"
 SOURCE_ID = "binance_spot"
 MARKET_ID = "BINANCE:BTCUSDT:SPOT"
 
-# 单 chunk 窗口：backfill start - overlap(3600s) = 2017-07-02 23:00，
+# 单 chunk 窗口：backfill start - overlap(3×1m=180s) = 2017-07-02 23:57，
 # chunk end = job.end → cursor 2017-07-03T01:00:00
 JOB_START = datetime(2017, 7, 3, 0, 0)
 JOB_END = datetime(2017, 7, 3, 1, 0)

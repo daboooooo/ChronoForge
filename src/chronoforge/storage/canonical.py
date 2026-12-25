@@ -734,6 +734,57 @@ def recover_partition_orphans(
 # ── CanonicalStore 实现 ──────────────────────────────────────────────
 
 
+def latest_open_time(
+    data_dir: str,
+    canonical_type: CanonicalType,
+    entity_id: str,
+    *,
+    time_field: str = "event_time",
+    interval: str | None = None,
+) -> datetime | None:
+    """entity 分区内 max(time_field)（D12 §5：本地最后一根 bar 的 open_time）。
+
+    扫描 ``{data_dir}/canonical/{type}/entity={encode(entity_id)}/year=*/
+    month=*/*.parquet``，只读时间列（interval 过滤时加读 interval 列），
+    不构造全表。interval 过滤保证同 entity 多 timeframe（如 BTCUSDT 的
+    1h 与 1d）各取自身粒度；写盘 schema 冻结（_SCHEMAS），列必存在。
+
+    Args:
+        data_dir: 数据根目录
+        canonical_type: canonical 类型
+        entity_id: 实体标识（natural key 首列值，如 market_id）
+        time_field: 时间列名（默认 event_time，即 open_time）
+        interval: 按 interval 列值过滤（None = 不过滤）
+
+    Returns:
+        max(time_field)（UTC naive）；无分区或无匹配行时 None
+    """
+    base = (
+        Path(data_dir)
+        / "canonical"
+        / canonical_type.value
+        / f"entity={encode_entity_dir(entity_id)}"
+    )
+    if not base.is_dir():
+        return None
+    columns = [time_field] + (["interval"] if interval is not None else [])
+    latest: datetime | None = None
+    for path in sorted(base.glob("year=*/month=*/*.parquet")):
+        table = pq.ParquetFile(str(path)).read(columns=columns)
+        times = table.column(time_field).to_pylist()
+        if interval is not None:
+            values = table.column("interval").to_pylist()
+            times = [t for t, v in zip(times, values, strict=True) if v == interval]
+        for t in times:
+            if t is None:
+                continue
+            if isinstance(t, datetime) and t.tzinfo is not None:
+                t = t.replace(tzinfo=None)
+            if latest is None or t > latest:
+                latest = t
+    return latest
+
+
 @dataclass
 class CanonicalStoreImpl:
     """Canonical 层 Parquet 存储（D03 §3 merge-rewrite upsert）。
