@@ -202,15 +202,21 @@ def shared_rate_limiter(source_id: str, rate: float, burst: int) -> RateLimiter:
 
 
 def _bind_shared_rate_limiter(source_id: str, connector: DataConnector) -> None:
-    """把 connector 的自建限流器替换为 source 级共享实例（速率参数不变）。
+    """把 connector 的自建限流器替换为 source 级共享实例。
+
+    分键（D13 L5）：连接器暴露 limiter_key 时按其分键（如 ccxt 按
+    exchange——binance 20/s 与 okx 10/s 各有契约值，同源不同 exchange
+    若共用单键会因 rate 参数不同反复重建桶并互相抢令牌）；未暴露时按
+    source_id 单键（其余源同源同契约，行为不变）。
 
     连接器无 _rate_limiter 属性（如测试桩）时为 no-op。
     """
     default = getattr(connector, "_rate_limiter", None)
     if default is None:
         return
+    key = getattr(connector, "limiter_key", None) or source_id
     connector._rate_limiter = shared_rate_limiter(
-        source_id, default.rate, default.burst
+        str(key), default.rate, default.burst
     )
 
 

@@ -401,6 +401,47 @@ def parse_yahoo(symbol: str) -> tuple[str, str, str]:
     return (entity_id, instrument_id, market_id)
 
 
+def parse_ccxt(
+    exchange_id: str, symbol: str, market_type: str | None = None
+) -> tuple[str, str, str]:
+    """将 ccxt unified symbol 解析为 (entity_id, instrument_id, market_id)。
+
+    与 CcxtBridgeConnector.normalize 写盘的 market_id 同构
+    （ccxt_bridge.py：`CCXT-{EX}:{symbol 去斜杠大写}:{SPOT|FUTURES}`）——
+    D13 L5：FetchStage freshness 判定要用 canonical 分区键（natural_key[0]）
+    查本地覆盖，registry entity_id 是裸 symbol，需单点推导对齐（同 yahoo
+    的 parse_yahoo 特例）。
+
+    Args:
+        exchange_id: ccxt exchange ID（如 "binance"、"okx"）。
+        symbol: ccxt unified symbol，如 "BTC/USDT"、"BTC/USDT:USDT"。
+        market_type: 市场类型（spot/swap/future，注册参数口径）；
+            None → SPOT（与 _market_suffix 的缺失回退一致）。
+
+    Returns:
+        (entity_id, instrument_id, market_id) 三元组。symbol 段大小写与
+        normalize 写盘口径一致（去斜杠、保留原始大小写；生产清单 ticker
+        为大写，分区目录 `entity=CCXT-BINANCE:BTCUSDT:SPOT` 即其形态）。
+
+    Raises:
+        ProviderError: symbol 为空或缺 exchange_id。
+    """
+    if not symbol or not isinstance(symbol, str) or not symbol.strip():
+        raise ProviderError(f"ccxt symbol 为空: {symbol!r}")
+    if not exchange_id or not str(exchange_id).strip():
+        raise ProviderError(f"ccxt exchange 为空: symbol={symbol!r}")
+
+    ex_upper = str(exchange_id).strip().upper()
+    compact = symbol.strip().replace("/", "")
+    suffix = "FUTURES" if str(market_type or "").lower() in ("swap", "future") else "SPOT"
+
+    entity_id = compact.upper()
+    instrument_id = f"{entity_id}-{suffix}"
+    market_id = f"CCXT-{ex_upper}:{compact}:{suffix}"
+
+    return (entity_id, instrument_id, market_id)
+
+
 # ————————————————————————————————————————————————————————————————
 # InstrumentResolver（MODEL-003.2，单点实现原则）
 

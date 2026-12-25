@@ -57,7 +57,7 @@ from chronoforge.connectors.normalize_stats import (
 from chronoforge.connectors.retry import retry
 from chronoforge.models.enums import CanonicalType
 from chronoforge.models.market import interval_seconds
-from chronoforge.models.reference import parse_yahoo
+from chronoforge.models.reference import parse_ccxt, parse_yahoo
 from chronoforge.pipeline.cursor import advance_chunks
 from chronoforge.pipeline.state import RunStatus
 from chronoforge.pipeline.windows import (
@@ -321,6 +321,8 @@ class FetchStage:
         # bar 收盘，本轮不产 Chunk、留痕 skipped_fresh、cursor 不动。
         # D13 L6：批次路径（mode=backfill）在 checkpoint 非空（续跑轮）时
         # 同样放行判定——首回填（无 checkpoint）不判定。
+        # D13 L5：ccxt 批次全量轮同样命中本判定（分区键经 parse_ccxt 推导，
+        # 见 _fresh_last_open_time）。
         last_open = self._fresh_last_open_time(ctx, job)
         if last_open is not None:
             interval_s = interval_seconds(str(job.params["interval"]))
@@ -328,8 +330,14 @@ class FetchStage:
             # 截断）且 normalize 未收盘判据 open+T → 库内最新 bar 恒落后
             # 一个批次日，C+2T 对 07:40 UTC 日批恒差截断量（run2 实测：
             # 库内最新 12-23、源侧已有 12-24 却每轮 fetch）。slack=T 见
-            # needs_update docstring；ccxt 等 event_time 即真实 open 不加。
-            slack = interval_s if ctx.source_id == "yahoo" else 0
+            # needs_update docstring。
+            # ccxt 同构 slack=T（D13 L5）：日线 bar 按交易所收盘时刻入库
+            # （21:00/00:00 UTC，取决于交易所时区），日批 07:40 UTC 后库内
+            # 最新 open_time = 上一根日线的 open → C+T ≈ 上一根收盘时刻，
+            # 恰好落在日批与下一根收盘之间；slack=T 把判据放宽为「最新
+            # 已入库会话 ≥ 前日」，日批节奏下命中，缺口两日以上仍 fetch。
+            # ccxt event_time 即真实 open，无截断，语义与 yahoo 一致。
+            slack = interval_s if ctx.source_id in ("yahoo", "ccxt") else 0
             if not needs_update(last_open, interval_s, now, slack_s=slack):
                 ctx._final_cursor = result.checkpoint_before
                 result.checkpoint_after = result.checkpoint_before
@@ -495,12 +503,20 @@ class FetchStage:
             return None
         # canonical entity 分区键 = natural_key[0] 列值（CanonicalStage 按
         # 记录该列分组写盘）：klines 类是 market_id（yahoo 形如
-        # YAHOO:{SYM}:SPOT），而 registry entity_id 是裸 symbol——直接用
-        # registry 值会查不到分区（run2 实测教训）。parse_yahoo 单点推导；
-        # 其余源分区键与 entity_id 一致（NUMBER/FLOW/treasury 实测对齐）。
+        # YAHOO:{SYM}:SPOT、ccxt 形如 CCXT-{EX}:{SYM}:{SUFFIX}），而
+        # registry entity_id 是裸 symbol——直接用 registry 值会查不到分区
+        # （run2 实测教训：yahoo/ccxt 在 loop 生产从未 skip 过，P2 修
+        # yahoo、P3 修 ccxt）。parse_yahoo/parse_ccxt 单点推导；其余源
+        # 分区键与 entity_id 一致（NUMBER/FLOW/treasury 实测对齐）。
         entity_id = str(row[1])
         if ctx.source_id == "yahoo":
             entity_id = parse_yahoo(str(job.params.get("symbol") or entity_id))[2]
+        elif ctx.source_id == "ccxt":
+            entity_id = parse_ccxt(
+                str(job.params.get("exchange") or ""),
+                str(job.params.get("symbol") or entity_id),
+                job.params.get("market_type"),
+            )[2]
         return latest_open_time(
             str(ctx.settings.data_dir),
             ctype,

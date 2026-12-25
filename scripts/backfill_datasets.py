@@ -158,7 +158,88 @@ def parse_args() -> argparse.Namespace:
         "--summary-json", type=str, default=None,
         help="批次摘要 JSON 输出路径（计数 + 警告 + 失败明细；无论成败均写入）",
     )
+    parser.add_argument(
+        "--no-ccxt-health-check", action="store_true",
+        help=(
+            "跳过 ccxt 源级 health 预检（默认对本轮涉及的每个 ccxt exchange "
+            "各做一次 load_markets 探活；不可达则该 exchange 的全部 dataset "
+            "本轮整源跳过，避免逐 dataset 各烧一遍超时+退避——"
+            "D13 L5，12-08 §4 配套快赢）"
+        ),
+    )
     return parser.parse_args()
+
+
+def _ccxt_health_gate(
+    datasets: list[dict[str, Any]],
+    settings: Any,
+    args: argparse.Namespace,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """ccxt 源级 health 预检（D13 L5，12-08 §4 配套快赢）。
+
+    对本轮涉及的每个 ccxt exchange 各做一次 load_markets 探活；不可达的
+    exchange 其全部 dataset 本轮整源跳过（记 health 失败占位），避免逐
+    dataset 各烧一遍 30s 超时 + 指数退避。跳过 = 本轮不更新，下轮 loop
+    重试 + 既有 dataset 熔断语义不变。--no-ccxt-health-check 关闭。
+
+    探活失败即跳过（无重试）：fetch 路径本身有 retry_max 退避，预检再
+    重试只会把同一份超时成本翻倍；单 exchange 一次 load_markets 最坏
+    ~30s（timeout 契约），远小于 200 dataset 各自超时的总量。
+
+    Returns:
+        (health 失败占位记录, 通过的 datasets)。
+    """
+    if args.no_ccxt_health_check:
+        return [], datasets
+    exchanges = sorted({
+        str(ds["params"].get("exchange") or "binance")
+        for ds in datasets if ds["source_id"] == "ccxt"
+    })
+    if not exchanges:
+        return [], datasets
+
+    from chronoforge.connectors.ccxt_bridge import CcxtBridgeConnector
+
+    dead: set[str] = set()
+    for ex in exchanges:
+        connector = CcxtBridgeConnector(settings=settings, exchange=ex)
+        try:
+            status = connector.health()
+        finally:
+            connector.close()
+        if not status.ok:
+            dead.add(ex)
+            print(
+                f"  [health] ccxt/{ex} 不可达（{status.detail or 'unknown'}），"
+                "整源跳过本轮"
+            )
+    if not dead:
+        print(f"  [health] ccxt 预检通过: {', '.join(exchanges)}")
+        return [], datasets
+
+    failed_records: list[dict[str, Any]] = []
+    passed: list[dict[str, Any]] = []
+    for ds in datasets:
+        if (
+            ds["source_id"] == "ccxt"
+            and str(ds["params"].get("exchange") or "binance") in dead
+        ):
+            ex = str(ds["params"].get("exchange") or "binance")
+            failed_records.append({
+                "dataset_id": ds["dataset_id"], "source_id": ds["source_id"],
+                "status": "CANCELLED", "windows_total": 0, "windows_ok": 0,
+                "output_count": 0, "error_count": 0, "elapsed": 0.0,
+                "detail": f"ccxt/{ex} health 预检失败，整源跳过本轮",
+                "error_summary": f"ccxt/{ex} health 预检失败，整源跳过本轮",
+                "runs": [],
+            })
+        else:
+            passed.append(ds)
+    print(
+        f"  [health] 不可达 exchange: {', '.join(sorted(dead))}"
+        f" → 整源跳过 {len(failed_records)} 个 dataset"
+    )
+    return failed_records, passed
 
 
 def _fmt_duration(seconds: float) -> str:
@@ -798,18 +879,24 @@ def run_backfill(args: argparse.Namespace) -> int:
             print(f"  [DRY RUN] 将回填: {ds['dataset_id']} ({ds['canonical_type']})")
         print_skipped(skipped)
         return 0
+    # D13 L5：ccxt 源级 health 预检（不可达 exchange 整源跳过；失败占位
+    # 并入 records——报告/摘要计为 CANCELLED）。dry-run 之后、早退判定
+    # 之前：预检只读注册表参数，不依赖 meta。
+    health_skipped, datasets = _ccxt_health_gate(datasets, settings, args)
     if matched == 0:
         print("错误: 没有匹配的 dataset，请先用注册脚本注册", file=sys.stderr)
-        _write_summary_from_args(args, [], skipped, 1, error="没有匹配的 dataset")
+        _write_summary_from_args(args, health_skipped, skipped, 1,
+                                 error="没有匹配的 dataset")
         return 1
     if not datasets:
-        print(f"本轮无到期 dataset（{len(skipped)} 个未到期跳过）")
+        print(f"本轮无待回填 dataset（health 跳过 {len(health_skipped)}"
+              f" | 未到期 {len(skipped)}）")
         print_skipped(skipped)
-        _write_summary_from_args(args, [], skipped, 0)
+        _write_summary_from_args(args, health_skipped, skipped, 0)
         return 0
 
     meta = open_meta(settings, repair=True)
-    records: list[dict[str, Any]] = []
+    records: list[dict[str, Any]] = [*health_skipped]
     try:
         if args.reset_circuit:
             for ds in datasets:

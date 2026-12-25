@@ -136,8 +136,20 @@ class CcxtBridgeConnector(DataConnector):
         exchange: str = "binance",
     ) -> None:
         self.exchange_id = exchange.lower()
+        # 共享限流器分键（D13 L5，wiring._bind_shared_rate_limiter 读取）：
+        # 各 exchange 契约速率不同（binance 20/s、okx 10/s），同源单键会因
+        # rate 参数不同反复重建桶并互相抢令牌；按 exchange 分键后每
+        # exchange 一个稳定令牌桶。
+        self.limiter_key = f"ccxt:{self.exchange_id}"
         resolved_settings = self._resolve_settings(settings)
-        self.exchange = self._init_exchange(resolved_settings, self.exchange_id)
+        # enableRateLimit=False（D13 L5 双限流合一）：ccxt 内部 RateLimiter
+        # 桶与 wiring 共享桶（经 _bind_shared_rate_limiter 替换 _rate_limiter）
+        # 叠加会造成双重限速白等——每次 HTTP 前实际过两层令牌桶。限流统一
+        # 由 chronoforge 共享桶承担（连接器内 _rate_limiter.acquire 在每处
+        # fetchOHLCV/fetchTrades/fetchTicker 调用点已就位）。
+        self.exchange = self._init_exchange(
+            resolved_settings, self.exchange_id, rate_limit=False
+        )
         self._rate_limiter = RateLimiter(
             rate=self._guess_rate(self.exchange_id),
             burst=_DEFAULT_BURST,
@@ -185,12 +197,17 @@ class CcxtBridgeConnector(DataConnector):
         return settings  # _Settings
 
     @staticmethod
-    def _init_exchange(settings: _Settings, exchange_id: str) -> ccxt.Exchange:
+    def _init_exchange(
+        settings: _Settings, exchange_id: str, *, rate_limit: bool = False
+    ) -> ccxt.Exchange:
         """初始化 ccxt Exchange 实例。
 
         Args:
             settings: 配置对象。
             exchange_id: ccxt exchange ID。
+            rate_limit: ccxt 内部 RateLimiter 开关（默认 False——限流由
+                chronoforge 共享桶统一承担，见 __init__ 双限流合一注记；
+                独立使用连接器不经 build_connector 时可显式开启）。
 
         Returns:
             配置好的 ccxt Exchange 实例。
@@ -198,7 +215,7 @@ class CcxtBridgeConnector(DataConnector):
         import ccxt
 
         config: dict[str, Any] = {
-            "enableRateLimit": True,
+            "enableRateLimit": rate_limit,
             "timeout": settings.http_timeout_s * 1000,  # ccxt 使用毫秒
         }
 
