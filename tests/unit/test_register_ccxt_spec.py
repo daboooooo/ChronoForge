@@ -1,4 +1,8 @@
-"""注册脚本：ccxt dataset_id 市场类型段与清单发现。"""
+"""注册脚本：ccxt dataset_id 市场类型段与清单发现。
+
+多 interval 改造后 ccxt builder 返回 list[dict]（yahoo/fred builder 仍返回
+单 dict，register_all 统一兼容），断言按 spec[0] 口径。
+"""
 
 from __future__ import annotations
 
@@ -17,7 +21,7 @@ from register_symbols_in_json_files import (  # noqa: E402
 
 
 def test_spot_spec_puts_market_type_in_id_and_params() -> None:
-    spec = make_ccxt_ohlcv_spec("binance", "spot")(
+    (spec,) = make_ccxt_ohlcv_spec("binance", "spot")(
         "BTCUSDT", {"ticker": "BTC/USDT", "desc": "btc"}
     )
     assert spec["dataset_id"] == "CCXT:BTCUSDT:SPOT:OHLCV:1d"
@@ -27,7 +31,7 @@ def test_spot_spec_puts_market_type_in_id_and_params() -> None:
 
 
 def test_futures_spec_uses_futures_segment() -> None:
-    spec = make_ccxt_ohlcv_spec("binance", "futures")(
+    (spec,) = make_ccxt_ohlcv_spec("binance", "futures")(
         "BTCUSDT:USDT", {"ticker": "BTC/USDT:USDT", "desc": "btc perp"}
     )
     assert spec["dataset_id"] == "CCXT:BTCUSDT:USDT:FUTURES:OHLCV:1d"
@@ -49,13 +53,13 @@ def test_discover_manifests_maps_spot_futures_and_stocks(tmp_path) -> None:
 
     manifests = discover_manifests(tmp_path)
 
-    spot = manifests["binance_spot_symbols.json"][1](
+    (spot,) = manifests["binance_spot_symbols.json"][1](
         "BTCUSDT", {"ticker": "BTC/USDT"}
     )
-    fut = manifests["binance_futures_symbols.json"][1](
+    (fut,) = manifests["binance_futures_symbols.json"][1](
         "BTCUSDT:USDT", {"ticker": "BTC/USDT:USDT"}
     )
-    stock = manifests["binance_stocks.json"][1](
+    (stock,) = manifests["binance_stocks.json"][1](
         "XAAPLUSDT", {"ticker": "XAAPL/USDT"}
     )
     assert spot["dataset_id"] == "CCXT:BTCUSDT:SPOT:OHLCV:1d"

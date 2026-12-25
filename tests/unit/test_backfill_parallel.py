@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 import time
 import types
 from datetime import UTC, datetime
@@ -18,7 +19,14 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
-from scripts.backfill_datasets import (
+
+# scripts/ 不是已安装包（pyproject 仅打包 src/chronoforge），引导项目根入 path
+# （同 test_due_selection.py——子集运行时不依赖其他测试文件的注入顺序）
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
+
+from scripts.backfill_datasets import (  # noqa: E402
     _run_pool_and_collect,
     run_backfill,
 )
@@ -58,6 +66,7 @@ def _args(**overrides: object) -> argparse.Namespace:
         "dry_run": False,
         "verbose": False,
         "summary_json": None,
+        "no_ccxt_health_check": True,
     }
     base.update(overrides)
     return argparse.Namespace(**base)
@@ -209,6 +218,72 @@ class TestRunBackfill:
         # 4 个 dataset 全部执行
         assert out.count("-> SUCCESS") == 4
 
+    def test_health_gate_integrated_in_run_backfill(
+        self, _patched_env: dict, monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path, capsys: pytest.CaptureFixture,
+    ) -> None:
+        """D13 L5 集成：run_backfill 内预检不可达 exchange → 该 exchange
+        的 ccxt dataset 不发请求（记 CANCELLED 占位并入批次摘要）。"""
+        import scripts.backfill_datasets as bdf
+
+        from chronoforge.connectors.base import HealthStatus
+
+        ccxt_datasets = [
+            {
+                "dataset_id": "CCXT:BTCUSDT:SPOT:OHLCV:1d",
+                "source_id": "ccxt", "entity_id": "BTCUSDT",
+                "canonical_type": "OHLCV", "frequency": "1d",
+                "params": {"symbol": "BTC/USDT", "interval": "1d",
+                           "exchange": "binance", "market_type": "spot"},
+            },
+            {
+                "dataset_id": "CCXT:ETHUSDT:SPOT:OHLCV:1d",
+                "source_id": "ccxt", "entity_id": "ETHUSDT",
+                "canonical_type": "OHLCV", "frequency": "1d",
+                "params": {"symbol": "ETH/USDT", "interval": "1d",
+                           "exchange": "okx", "market_type": "spot"},
+            },
+        ]
+        monkeypatch.setattr(bdf, "load_backfill_datasets", lambda *a, **kw: ccxt_datasets)
+
+        class FakeConnector:
+            def __init__(self, settings=None, exchange: str = ""):
+                self.exchange = exchange
+
+            def health(self):
+                if self.exchange == "okx":
+                    return HealthStatus(ok=False, latency_ms=30000)
+                return HealthStatus(ok=True, latency_ms=120)
+
+            def close(self) -> None:
+                pass
+
+        monkeypatch.setattr(
+            "chronoforge.connectors.ccxt_bridge.CcxtBridgeConnector", FakeConnector
+        )
+        executed: list[str] = []
+
+        def fake_backfill_one(meta, settings, ds, start, end, window, progress=None):
+            executed.append(ds["dataset_id"])
+            return _ok_record(ds)
+
+        monkeypatch.setattr(bdf, "backfill_one", fake_backfill_one)
+        summary_path = tmp_path / "last_batch_summary.json"
+        rc = run_backfill(_args(
+            no_ccxt_health_check=False, summary_json=str(summary_path)
+        ))
+
+        # CANCELLED 占位计入 failed_records → rc=1（与中断同语义：
+        # 存在未完成的 dataset 即非全绿，下轮 loop 重试）
+        assert rc == 1
+        assert executed == ["CCXT:BTCUSDT:SPOT:OHLCV:1d"]
+        summary = json.loads(summary_path.read_text(encoding="utf-8"))
+        assert summary["counts"]["total"] == 2
+        assert summary["counts"]["ok"] == 1
+        assert summary["counts"]["failed"] == 1
+        assert summary["failures"][0]["dataset_id"] == "CCXT:ETHUSDT:SPOT:OHLCV:1d"
+        assert "health" in summary["failures"][0]["error_summary"]
+
 
 class TestBackfillExitSemantics:
     """H-1：PARTIAL 计为成功带警告（rc=0），只有硬失败才 rc=1，并写批次摘要。"""
@@ -273,6 +348,108 @@ class TestBackfillExitSemantics:
         assert summary["counts"]["failed"] == 1
         assert summary["failures"][0]["dataset_id"] == "ds_3"
         assert "ETF ticker not found: ARKB" in summary["failures"][0]["error_summary"]
+
+
+class TestCcxtHealthGate:
+    """D13 L5：ccxt 源级 health 预检（不可达 exchange 整源跳过）。"""
+
+    @staticmethod
+    def _ccxt_ds(symbol: str, exchange: str) -> dict:
+        return {
+            "dataset_id": f"CCXT:{symbol}:{exchange.upper()}:SPOT:OHLCV:1d",
+            "source_id": "ccxt",
+            "entity_id": symbol,
+            "canonical_type": "OHLCV",
+            "frequency": "1d",
+            "params": {
+                "symbol": f"{symbol}", "interval": "1d",
+                "exchange": exchange, "market_type": "spot",
+            },
+        }
+
+    def test_healthy_exchange_all_pass(
+        self, _patched_env: dict, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Given 全部 exchange health OK Then 无跳过（0 占位）。"""
+        import scripts.backfill_datasets as bdf
+
+        from chronoforge.connectors.base import HealthStatus
+
+        class FakeConnector:
+            def __init__(self, settings=None, exchange: str = ""):
+                self.exchange = exchange
+
+            def health(self):
+                return HealthStatus(ok=True, latency_ms=5)
+
+            def close(self) -> None:
+                pass
+
+        monkeypatch.setattr(
+            "chronoforge.connectors.ccxt_bridge.CcxtBridgeConnector", FakeConnector
+        )
+        datasets = [
+            self._ccxt_ds("BTCUSDT", "binance"),
+            self._ccxt_ds("ETHUSDT", "okx"),
+        ]
+        failed, passed = bdf._ccxt_health_gate(
+            datasets, _patched_env["settings"], _args(no_ccxt_health_check=False)
+        )
+        assert failed == []
+        assert len(passed) == 2
+
+    def test_dead_exchange_skips_its_datasets(
+        self, _patched_env: dict, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture,
+    ) -> None:
+        """Given okx 不可达 Then okx 的 dataset 记 CANCELLED 占位、
+        binance 的照常通过。"""
+        import scripts.backfill_datasets as bdf
+
+        from chronoforge.connectors.base import HealthStatus
+
+        class FakeConnector:
+            def __init__(self, settings=None, exchange: str = ""):
+                self.exchange = exchange
+
+            def health(self):
+                if self.exchange == "okx":
+                    return HealthStatus(ok=False, latency_ms=30000, detail="NetworkError: timeout")
+                return HealthStatus(ok=True, latency_ms=5)
+
+            def close(self) -> None:
+                pass
+
+        monkeypatch.setattr(
+            "chronoforge.connectors.ccxt_bridge.CcxtBridgeConnector", FakeConnector
+        )
+        datasets = [
+            self._ccxt_ds("BTCUSDT", "binance"),
+            self._ccxt_ds("ETHUSDT", "okx"),
+            self._ccxt_ds("SOLUSDT", "okx"),
+        ]
+        failed, passed = bdf._ccxt_health_gate(
+            datasets, _patched_env["settings"], _args(no_ccxt_health_check=False)
+        )
+        assert len(failed) == 2
+        assert {r["dataset_id"] for r in failed} == {
+            datasets[1]["dataset_id"], datasets[2]["dataset_id"],
+        }
+        assert all(r["status"] == "CANCELLED" for r in failed)
+        assert len(passed) == 1
+        assert passed[0]["dataset_id"] == datasets[0]["dataset_id"]
+        out = capsys.readouterr().out
+        assert "okx" in out
+
+    def test_no_ccxt_datasets_noop(self, _patched_env: dict) -> None:
+        """无 ccxt 源 → 不做任何探活直接返回。"""
+        import scripts.backfill_datasets as bdf
+
+        failed, passed = bdf._ccxt_health_gate(
+            [_ds(1), _ds(2)], _patched_env["settings"], _args(no_ccxt_health_check=False)
+        )
+        assert failed == []
+        assert len(passed) == 2
 
 
 def test_partial_record_keeps_partial_success_error_summary(

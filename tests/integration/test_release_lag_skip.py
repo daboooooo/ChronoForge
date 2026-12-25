@@ -12,7 +12,8 @@
 - RL-I07 源级 lag 版：无本地覆盖（coverage None）→ fetch
 - RL-I08 yahoo 1d 批次路径：mode=backfill + checkpoint 非空 → D12 skip 放行
 - RL-I09 yahoo 1d 批次路径：无 checkpoint（首回填）→ 不判定
-- RL-I10 backfill 批次 summary：skipped_fresh 计数与 ok 分离
+- RL-I10 ccxt 1d 批次路径（D13 L5）：分区键经 parse_ccxt 推导 → skip 放行
+- RL-I11 ccxt 1d 批次路径：本地覆盖落后（缺口两日）→ fetch
 """
 
 from __future__ import annotations
@@ -39,6 +40,10 @@ YAHOO_DS = "YAHOO:TEST:OHLCV:1d"
 # canonical OHLCV 分区键 = natural_key[0] = market_id（parse_yahoo 推导），
 # 与 registry entity_id（裸 symbol TEST）不同——run2 生产实测教训
 YAHOO_MARKET = "YAHOO:TEST:SPOT"
+# ccxt 同构（D13 L5）：registry entity_id 是裸 symbol BTCUSDT，分区键经
+# parse_ccxt 推导为 CCXT-BINANCE:BTCUSDT:SPOT
+CCXT_DS = "CCXT:BTCUSDT:SPOT:OHLCV:1d"
+CCXT_MARKET = "CCXT-BINANCE:BTCUSDT:SPOT"
 
 
 def _now() -> datetime:
@@ -203,6 +208,51 @@ def _yahoo_job(event_time: datetime, *, end: datetime | None = None) -> Acquisit
         priority=0,
         params={"symbol": "TEST", "interval": "1d"},
     )
+
+
+def _ccxt_job(event_time: datetime, *, end: datetime | None = None) -> AcquisitionJob:
+    """ccxt 1d 批次任务（D13 L5，与 backfill 全量轮同构）。"""
+    return AcquisitionJob(
+        dataset_id=CCXT_DS,
+        start=event_time,
+        end=end if end is not None else event_time + timedelta(days=2),
+        mode="backfill",
+        priority=0,
+        params={
+            "symbol": "BTC/USDT",
+            "interval": "1d",
+            "exchange": "binance",
+            "market_type": "spot",
+        },
+    )
+
+
+def _seed_ccxt_registry(h, dataset_id: str) -> None:
+    """ccxt registry 行（entity_id = 裸 symbol，与注册脚本口径一致）。"""
+    conn = h.meta.connection
+    conn.execute(
+        "INSERT OR IGNORE INTO source_registry "
+        "(source_id, display_name, access_type, base_url, rate_limit_json, license) "
+        "VALUES ('ccxt', 'CCXT', 'PUBLIC', 'https://api.test', '{}', 'MIT')",
+    )
+    conn.execute(
+        "INSERT OR REPLACE INTO dataset_registry "
+        "(dataset_id, source_id, canonical_type, entity_id, params_json, frequency, "
+        "continuity_model, status, created_at, revision_supported) "
+        "VALUES (?, 'ccxt', 'OHLCV', 'BTCUSDT', ?, '1d', 'EVENT_BASED', 'UNKNOWN', "
+        "'2024-01-01', 0)",
+        (
+            dataset_id,
+            json.dumps({
+                "symbol": "BTC/USDT", "interval": "1d",
+                "exchange": "binance", "market_type": "spot",
+            }),
+        ),
+    )
+    conn.commit()
+    # _harness 的 ctx_factory 用 connector.source_id 作 checkpoint 键；
+    # 注入 ccxt（FakeConnector.source_id 可覆写实例属性）
+    h.connectors[dataset_id].source_id = "ccxt"
 
 
 # ---------------------------------------------------------------------------
@@ -463,3 +513,55 @@ def test_rl_i09_yahoo_1d_first_backfill_fetches(tmp_stores, monkeypatch) -> None
 
     assert row.status == "SUCCESS"
     assert h.connectors[YAHOO_DS].fetch_calls
+
+
+# ---------------------------------------------------------------------------
+# RL-I10/11：ccxt 1d 批次路径（D13 L5 分区键推导）
+# ---------------------------------------------------------------------------
+
+
+def test_rl_i10_ccxt_1d_batch_path_skips(tmp_stores, monkeypatch) -> None:
+    """D13 L5：registry entity_id 裸 symbol → 分区键经 parse_ccxt 推导为
+    CCXT-BINANCE:BTCUSDT:SPOT，本地覆盖新鲜 → skip（0 请求、cursor 不动）。
+
+    此前错位形态（修复前的生产实况）：拿裸 symbol 查分区恒空 → 恒 fetch。
+    """
+    h = _harness(
+        tmp_stores, monkeypatch, "rl_i10", connectors={CCXT_DS: FakeConnector()}
+    )
+    _seed_ccxt_registry(h, CCXT_DS)
+
+    now = _now()
+    # O = 12h 前（1d bar，今日 00:00）：slack=T 下 C+3T = O+3d > job.end
+    o = (now - timedelta(hours=12)).replace(hour=0, minute=0, second=0, microsecond=0)
+    _seed_ohlcv_1d(h, CCXT_MARKET, o)
+    cursor = (o + timedelta(days=1)).isoformat()
+    h.meta.save_checkpoint("ccxt", CCXT_DS, cursor)
+
+    job = _ccxt_job(o, end=now + timedelta(hours=1))
+    row = h.runner.run(job)
+
+    assert row.status == "SUCCESS"
+    assert h.connectors[CCXT_DS].request_count == 0
+    assert h.meta.get_checkpoint("ccxt", CCXT_DS) == cursor
+    logged = _run_log_row(h.meta, row.run_id)
+    assert logged["warning_count"] == 1
+
+
+def test_rl_i11_ccxt_1d_stale_coverage_fetches(tmp_stores, monkeypatch) -> None:
+    """分区键推导命中但覆盖落后（缺口两日，C+3T ≤ now）→ 照常 fetch。"""
+    h = _harness(
+        tmp_stores, monkeypatch, "rl_i11", connectors={CCXT_DS: FakeConnector()}
+    )
+    _seed_ccxt_registry(h, CCXT_DS)
+
+    now = _now()
+    o = (now - timedelta(days=3)).replace(hour=0, minute=0, second=0, microsecond=0)
+    _seed_ohlcv_1d(h, CCXT_MARKET, o)
+    h.meta.save_checkpoint("ccxt", CCXT_DS, (o + timedelta(days=1)).isoformat())
+
+    job = _ccxt_job(o, end=now + timedelta(hours=12))
+    row = h.runner.run(job)
+
+    assert row.status == "SUCCESS"
+    assert h.connectors[CCXT_DS].fetch_calls

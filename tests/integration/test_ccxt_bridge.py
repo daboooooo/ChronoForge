@@ -618,6 +618,58 @@ class TestHealth:
         conn.close()
 
 
+# ── D13 L5：限流合一与分键 ─────────────────────────────────────────────
+
+
+class TestRateLimitUnification:
+    """双限流合一（enableRateLimit=False）+ 共享桶按 exchange 分键。"""
+
+    def test_enable_rate_limit_disabled(self) -> None:
+        """构造连接器默认关闭 ccxt 内部 RateLimiter（限流由 chronoforge
+        共享桶统一承担，避免双重限速白等）。"""
+        captured: dict[str, Any] = {}
+
+        def spy_init(settings, exchange_id, *, rate_limit=False):
+            captured["rate_limit"] = rate_limit
+            captured["exchange_id"] = exchange_id
+            return _mock_exchange()
+
+        with patch.object(
+            CcxtBridgeConnector, "_init_exchange", staticmethod(spy_init)
+        ):
+            CcxtBridgeConnector(exchange="okx")
+
+        assert captured == {"rate_limit": False, "exchange_id": "okx"}
+
+    def test_init_exchange_passes_rate_limit_flag(self) -> None:
+        """_init_exchange(rate_limit=True) 显式开启（独立使用连接器路径）。"""
+        import ccxt as _ccxt
+
+        klass = _ccxt.binance
+        with patch.object(_ccxt, "binance", klass):
+            ex = CcxtBridgeConnector._init_exchange(
+                CcxtBridgeConnector._resolve_settings(None),
+                "binance",
+                rate_limit=True,
+            )
+        assert ex.enableRateLimit is True
+        ex.close()
+
+    def test_limiter_key_per_exchange(self) -> None:
+        """limiter_key 按 exchange 分键（binance 20/s 与 okx 10/s 不互相
+        抢令牌、不触发共享桶反复重建）。"""
+        with patch.object(
+            CcxtBridgeConnector, "_init_exchange", return_value=_mock_exchange()
+        ):
+            b = CcxtBridgeConnector(exchange="binance")
+            o = CcxtBridgeConnector(exchange="okx")
+
+        assert b.limiter_key == "ccxt:binance"
+        assert o.limiter_key == "ccxt:okx"
+        assert b._rate_limiter.rate == 20.0
+        assert o._rate_limiter.rate == 10.0
+
+
 # ── checkpoint_from ────────────────────────────────────────────────────
 
 

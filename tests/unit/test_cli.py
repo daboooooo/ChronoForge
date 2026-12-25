@@ -932,6 +932,21 @@ class TestSharedRateLimiter:
         wiring._bind_shared_rate_limiter("bare", _BareConnector())  # type: ignore[arg-type]
         assert not hasattr(_BareConnector, "_rate_limiter")
 
+    def test_ccxt_limiters_keyed_by_exchange(self) -> None:
+        """D13 L5：ccxt 同源按 exchange 分键——binance(20/s) 与 okx(10/s)
+        各得稳定令牌桶，同 exchange 两连接器共享同桶（不反复重建）。"""
+        b1 = wiring.build_connector("ccxt", Settings_load(), {"exchange": "binance"})
+        b2 = wiring.build_connector("ccxt", Settings_load(), {"exchange": "binance"})
+        o = wiring.build_connector("ccxt", Settings_load(), {"exchange": "okx"})
+        try:
+            assert b1._rate_limiter is b2._rate_limiter
+            assert b1._rate_limiter is not o._rate_limiter
+            assert b1._rate_limiter.rate == pytest.approx(20.0)
+            assert o._rate_limiter.rate == pytest.approx(10.0)
+        finally:
+            for conn in (b1, b2, o):
+                conn.close()
+
 
 # ── open_meta 启动修复（审计 SR-01，D03 §5.5）──────────────────────────
 
