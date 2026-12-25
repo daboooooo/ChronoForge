@@ -826,18 +826,33 @@ def _latest_success_forecast_run_id(meta: Any) -> str | None:
     return str(row[0]) if row else None
 
 
-def build_payload() -> dict[str, Any]:
+def build_payload(
+    *,
+    service: object | None = None,
+    con: object | None = None,
+    meta: Any = None,
+) -> dict[str, Any]:
+    """装配 data.js payload。
+
+    L3 同进程注入（13-performance-100x）：service/con/meta 三者齐备时
+    复用调用方（报告链）的连接与 entity 分区清单缓存，不自开；缺省
+    （CLI 单独运行）自开自关。
+    """
     settings = Settings.load()
     data_dir = Path(settings.data_dir)
     if not data_dir.is_absolute():
         data_dir = PROJECT_ROOT / data_dir
     data_dir = data_dir.resolve()
 
-    meta = open_meta(settings)
+    owned_meta = meta is None
+    if owned_meta:
+        meta = open_meta(settings)
     with contextlib.ExitStack() as stack:
-        stack.callback(meta.close)
-        service, con = open_query_service(settings, meta)
-        stack.callback(con.close)
+        if owned_meta:
+            stack.callback(meta.close)
+        if service is None:
+            service, con = open_query_service(settings, meta)
+            stack.callback(con.close)
 
         # 同一 canonical 视图内的序列按 start 分组批量读取：NUMBER 视图约
         # 3 万 parquet，逐条查询每次都有秒级绑定开销，合并后降至 3 次。

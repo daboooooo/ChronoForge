@@ -364,9 +364,13 @@ def open_query_service(
         con_ro = _register_and_reopen(catalog_path, data_dir)
 
     # READY-003：query_max_rows 为可调项（env CHRONOFORGE_QUERY_MAX_ROWS），
-    # 组合根注入使其对 CLI 生效（偏差登记：file_ownership 外 1 行接线）
+    # 组合根注入使其对 CLI 生效（偏差登记：file_ownership 外 1 行接线）。
+    # data_dir 注入启用 L2 entity 分区直读（13-performance-100x §L2）。
     service = DuckDBQueryService(
-        con_ro, DatasetRegistry(meta.connection), max_rows=settings.query_max_rows
+        con_ro,
+        DatasetRegistry(meta.connection),
+        max_rows=settings.query_max_rows,
+        data_dir=data_dir,
     )
     return service, con_ro
 

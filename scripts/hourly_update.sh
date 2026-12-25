@@ -29,7 +29,8 @@
 #       执行每日全量批次（带超时与状态文件），完成后自动生成日报并退出。
 #   ./scripts/hourly_update.sh report [透传参数]
 #       单独生成当日日报（只读，不获取更新写锁）；用于手动重跑或外部调度。
-#       退出码：0 已生成/非交易日跳过，2 数据降级，3 生成失败。
+#       退出码：0 已生成/无需生成（非交易日自动回补上一交易日，已存在则跳过），
+#       2 数据降级，3 生成失败。
 #   ./scripts/hourly_update.sh [loop] [透传参数]
 #       前台常驻：启动立即轮询一次，之后每整点轮询；每轮仅更新到期
 #       dataset（--due-only），成功后更新分析图；不生成日报；Ctrl+C 退出。
@@ -78,6 +79,16 @@ DAILY_BATCH_LOG="$LOG_DIR/daily_batch.log"
 RUN_BATCH_LOG="$LOG_DIR/run_batch.log"
 BATCH_SUMMARY_FILE="$RUN_DIR/last_batch_summary.json"
 REPORT_LOG="$LOG_DIR/report.log"
+# ── 报告链（单一入口进程，13-performance-100x §L3）─────────────────
+#
+# TGA 重建 → plots → 日报收敛为单进程 run_report_chain.py：共享 DuckDB
+# 连接与 QueryService entity 分区清单缓存（L2），消除每步独立 spawn 的
+# 解释器/依赖导入与视图绑定开销。步骤输出由链内按步 fd 级重定向。
+# 退出码契约：报告 rc 优先（0/2/3）；rc==1 = TGA 派生失败（do_daily
+# 降级 partial）；rc>=2 = TGA 重建失败。forecast 保持独立 spawn（链外）。
+CHAIN_DATE=""
+CHAIN_OUTPUT_DIR=""
+CHAIN_BATCH_LOG=""
 # READY-006：1h 调度 → 窗口取调度周期 ×6（21600s = 6h）
 WINDOW_SECONDS="${WINDOW_SECONDS:-21600}"
 # 前台循环调度周期（默认 1h，触发点对齐到周期整点边界）
@@ -91,6 +102,11 @@ DAILY_SOURCES="${DAILY_SOURCES:-fred treasury_fiscal nyfed yahoo sosovalue}"
 # backfill 并行 worker 数（方案 A 阶段 5 验收后生产启用；回退串行设 1）
 CHRONOFORGE_BACKFILL_WORKERS="${CHRONOFORGE_BACKFILL_WORKERS:-4}"
 export CHRONOFORGE_BACKFILL_WORKERS
+# P2/L6：FRED 发布日程缓存（build_fred_release_calendar.py 构建；批次前
+# 超过 max-age 才重建，~103 请求 ≈ 1 分钟；失败不阻断——FetchStage 读旧
+# 缓存或 fail-open fetch）
+FRED_CAL_FILE="$RUN_DIR/fred_release_calendar.json"
+FRED_CAL_MAX_AGE_HOURS="${FRED_CAL_MAX_AGE_HOURS:-20}"
 
 # 手动终端下也保证从项目根目录运行：uv 找得到 pyproject，图表 PNG 落在项目根
 cd "$PROJECT_DIR"
@@ -169,12 +185,41 @@ on_interrupt() {
     exit 130
 }
 
+# FRED 发布日程缓存刷新（P2/L6）：超过 FRED_CAL_MAX_AGE_HOURS 才重建。
+# 构建脚本原子替换文件；失败只记警告（FetchStage 读旧缓存或 fail-open）。
+refresh_fred_calendar() {
+    local fresh
+    fresh=$("$UV_BIN" run python - "$FRED_CAL_FILE" "$FRED_CAL_MAX_AGE_HOURS" <<'PY'
+import json, sys
+from datetime import datetime
+from pathlib import Path
+path, age_h = Path(sys.argv[1]), float(sys.argv[2])
+try:
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    age = (datetime.now() - datetime.fromisoformat(str(raw.get("generated_at", "")))).total_seconds() / 3600
+    print("1" if age <= age_h else "0")
+except Exception:
+    print("0")
+PY
+)
+    [ "$fresh" = "1" ] && return 0
+    log "--- FRED 发布日程刷新 ---"
+    set +e
+    "$UV_BIN" run python "$PROJECT_DIR/scripts/build_fred_release_calendar.py" \
+        --output "$FRED_CAL_FILE" >>"$LOG_FILE" 2>&1
+    local rc=$?
+    set -e
+    [ "$rc" -ne 0 ] && log "  WARN: FRED 发布日程刷新失败 (rc=$rc)；沿用旧缓存或 fail-open"
+    return 0
+}
+
 # 执行一轮 backfill；成功（rc=0）后更新全部 plot_*.py 分析图。
 # 返回 0 表示更新与图表均成功，非 0 时调用方决定退出还是继续调度。
 do_round() {
     log "=== 数据更新开始 (window=${WINDOW_SECONDS}s, args: $*) ==="
     mkdir -p "$LOG_DIR" "$RUN_DIR"
     rm -f "$BATCH_SUMMARY_FILE"
+    refresh_fred_calendar
     log "批次日志: $RUN_BATCH_LOG"
     local rc=0
     set +e
@@ -189,44 +234,17 @@ do_round() {
         log "更新失败 (rc=$rc)，跳过图表更新；失败明细见 $RUN_BATCH_LOG / $BATCH_SUMMARY_FILE"
         return "$rc"
     fi
-    # run/loop 路径同样会更新 canonical DTS；这里补上派生重建，
-    # 否则 derived TGA 日值会停在旧日期，日报误报 TGA_DAILY 滞后。
-    if ! run_tga_reconstruct "$LOG_FILE"; then
-        log "TGA 派生重建失败（沿用既有 derived，报告按 as-of 标注）"
+    # run/loop 路径同样会更新 canonical DTS；报告链 batch 段（TGA 派生
+    # 重建 + 图表，同进程 L3）一并完成，否则 derived TGA 日值会停在旧
+    # 日期，日报误报 TGA_DAILY 滞后。图表失败链内只记警告，不阻断。
+    local chain_rc=0
+    run_chain batch "$LOG_FILE" || chain_rc=$?
+    if [ "$chain_rc" -eq 1 ]; then
+        log "TGA 验收未全部通过（历史异常项），报告已生成；不影响数据批次状态"
+    elif [ "$chain_rc" -ne 0 ]; then
+        log "TGA 派生重建失败 (rc=$chain_rc)（沿用既有 derived，报告按 as-of 标注）"
     fi
-    run_plots
-}
-
-# 依次执行 scripts/plot_*.py（自主发现，新增 plot 脚本无需改本文件）。
-# 图表输出为相对路径，依赖外层已 cd 到 PROJECT_DIR，PNG 落在项目根目录。
-run_plots() {
-    local shopt_was_off=0
-    shopt -q nullglob || shopt_was_off=1
-    shopt -s nullglob
-    local plots=("$PROJECT_DIR"/scripts/plot_*.py)
-    [ "$shopt_was_off" -eq 1 ] && shopt -u nullglob
-
-    if [ "${#plots[@]}" -eq 0 ]; then
-        log "未找到 scripts/plot_*.py，跳过图表更新"
-        return 0
-    fi
-
-    local failed=0 plot prc
-    for plot in "${plots[@]}"; do
-        log "--- 更新图表: $(basename "$plot") ---"
-        set +e
-        "$UV_BIN" run python "$plot"
-        prc=$?
-        set -e
-        if [ "$prc" -ne 0 ]; then
-            log "警告: 图表脚本 $(basename "$plot") 失败 (rc=$prc)"
-            failed=1
-        fi
-    done
-    if [ "$failed" -eq 0 ]; then
-        log "全部图表更新完成 (${#plots[@]} 个)"
-    fi
-    return "$failed"
+    return 0
 }
 
 # 计算下一个调度整点（epoch 对齐到 INTERVAL_SECONDS 边界）。
@@ -295,6 +313,8 @@ if summary_path.is_file():
         for key in ("counts", "warnings", "failures"):
             if key in summary:
                 data[key] = summary[key]
+        if isinstance(summary.get("sources"), list) and summary["sources"]:
+            data["sources"] = ",".join(str(x) for x in summary["sources"])
         if summary.get("error"):
             data["error"] = summary["error"]
 target = Path(status_file)
@@ -341,33 +361,51 @@ read_summary_status() {
     printf '%s' "$st"
 }
 
-# TGA 派生重建（canonical DTS → data/derived/tga_daily_balance）。
-# 数据更新批次的一部分：重建是幂等增量，实测约 10s；失败不阻塞报告
-# （报告会按 derived 的最新日期标注 as-of）。$1 为日志文件，缺省写批次日志。
-run_tga_reconstruct() {
+# TGA 基准预测（Model 1/2）：让日报里的 TGA 预测窗口保持新鲜；
+# 失败只记日志，不影响数据批次状态。
+run_tga_forecast() {
     local log_file="${1:-$DAILY_BATCH_LOG}"
-    log "--- TGA 派生重建 ---"
+    log "--- TGA 基准预测 ---"
     local rc=0
     set +e
-    "$UV_BIN" run python "$PROJECT_DIR/scripts/tga_reconstruct.py" --no-report \
+    "$UV_BIN" run python "$PROJECT_DIR/scripts/tga_forecast.py" \
         >>"$log_file" 2>&1
     rc=$?
     set -e
-    log "TGA 派生重建结束 (rc=$rc)"
+    log "TGA 基准预测结束 (rc=$rc)"
     return "$rc"
 }
 
-# 数据更新完成后生成日报（只读；报告失败不回滚数据批次）。
-# 退出码沿用日报：0 已生成/非交易日，2 数据降级，3 生成失败。
-run_daily_report() {
-    log "--- 日报生成 ---"
+# 报告链单一入口（13-performance-100x §L3）：TGA→plots→日报同进程，
+# 共享 DuckDB 连接与 entity 分区清单缓存。$1: batch（TGA+plots 段，
+# --skip-report）| report（日报段，--only-report）；$2: batch 段日志
+# 文件（缺省无重定向）。退出码 = 链 rc（batch 段：TGA rc；report 段：
+# 报告 rc 0/2/3）。
+run_chain() {
+    local mode="$1" log_file="${2:-}"
+    local -a chain_args=()
+    if [ "$mode" = "batch" ]; then
+        chain_args+=(--skip-report)
+        if [ -n "$log_file" ]; then
+            chain_args+=(--batch-log "$log_file")
+        fi
+    else
+        chain_args+=(--only-report --report-log "$REPORT_LOG")
+    fi
+    if [ "$CHAIN_DATE" != "" ]; then
+        chain_args+=(--date "$CHAIN_DATE")
+    fi
+    if [ "$CHAIN_OUTPUT_DIR" != "" ]; then
+        chain_args+=(--output-dir "$CHAIN_OUTPUT_DIR")
+    fi
+    log "--- 报告链 ($mode) ---"
     local rc=0
     set +e
-    "$UV_BIN" run python "$PROJECT_DIR/scripts/daily_liquidity_report.py" \
-        >>"$REPORT_LOG" 2>&1
+    "$UV_BIN" run python "$PROJECT_DIR/scripts/run_report_chain.py" \
+        "${chain_args[@]}"
     rc=$?
     set -e
-    log "日报生成结束 (rc=$rc)，日志: $REPORT_LOG"
+    log "报告链 ($mode) 结束 (rc=$rc)"
     return "$rc"
 }
 
@@ -389,6 +427,7 @@ do_daily() {
     trap release_write_lock EXIT
 
     log "=== daily 批次开始（范围: ${DAILY_SOURCES}，超时 ${BATCH_TIMEOUT_SECONDS}s）==="
+    refresh_fred_calendar
     local -a batch_args=("--window-seconds" "$WINDOW_SECONDS")
     if [ "$DAILY_SOURCES" = "all" ]; then
         # 全部 dataset：只补到期，避免对 378 个 CCXT 做全历史回填
@@ -433,14 +472,21 @@ do_daily() {
             status="ok"
         fi
         # TGA 派生属于数据更新（canonical → derived），随批次一起完成；
-        # 失败只降级为 partial，报告仍可用旧 derived 并标注 as-of。
-        if ! run_tga_reconstruct; then
+        # 报告链 batch 段（TGA + 图表，同进程 L3）承担。
+        # rc=1 仅表示历史验收未全通过（报告已生成）→ 记警告不降级；
+        # rc>=2 才是重建失败，此时降级为 partial。图表失败链内只记警告。
+        local chain_rc=0
+        run_chain batch "$DAILY_BATCH_LOG" || chain_rc=$?
+        if [ "$chain_rc" -eq 1 ]; then
+            log "TGA 验收未全部通过（历史异常项），报告已生成；不降级批次状态"
+        elif [ "$chain_rc" -ne 0 ]; then
             status="partial"
             rc=1
-            log "TGA 派生重建失败，批次降级为 partial"
+            log "TGA 派生重建失败 (rc=$chain_rc)，批次降级为 partial"
         fi
-        # 图表失败不改变数据批次状态：状态文件必须写出，否则报告会误判为缺失
-        run_plots || log "图表更新有失败项（不影响数据批次状态）"
+        if ! run_tga_forecast; then
+            log "TGA 基准预测更新失败（不影响批次状态）"
+        fi
     else
         status="failed"
         log "daily 批次存在失败数据集 (rc=$rc)，明细见 $DAILY_BATCH_LOG / $BATCH_SUMMARY_FILE"
@@ -451,8 +497,9 @@ do_daily() {
     write_batch_status "daily" "$status" "$rc" "$started" "$finished"
     log "=== daily 批次结束 (status=$status, rc=$rc, 用时 ${waited}s) ==="
     # 数据批次结束后立即生成日报，避免外部调度缺失时报告仍停留在旧数据
+    # （报告链 report 段：同入口 L3；manual 结果记录在链内完成）
     local report_rc=0
-    run_daily_report || report_rc=$?
+    run_chain report || report_rc=$?
     record_report_result "$report_rc"
     if [ "$report_rc" -ne 0 ]; then
         log "日报生成返回 rc=${report_rc}（2=数据降级，3=生成失败），数据批次 rc=$rc"
@@ -495,7 +542,10 @@ do_once() {
             status="ok"
         fi
         write_batch_status "run" "$status" 0 "$started" "$finished"
-        run_daily_report || report_rc=$?
+        if ! run_tga_forecast "$RUN_BATCH_LOG"; then
+            log "TGA 基准预测更新失败（不影响批次状态）"
+        fi
+        run_chain report || report_rc=$?
         record_report_result "$report_rc"
         if [ "$report_rc" -ne 0 ]; then
             log "日报生成返回 rc=${report_rc}（2=数据降级，3=生成失败）"

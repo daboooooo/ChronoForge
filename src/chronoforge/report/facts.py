@@ -64,8 +64,18 @@ def load_export_module() -> Any:
     return module
 
 
-def build_payload() -> dict[str, Any]:
-    return cast(dict[str, Any], load_export_module().build_payload())
+def build_payload(
+    *,
+    service: Any = None,
+    con: Any = None,
+    meta: Any = None,
+) -> dict[str, Any]:
+    """export_data.build_payload 透传（L3 同进程注入：三参齐备时复用调用方
+    的 QueryService/连接/MetaStore，否则 export_data 自开自关）。"""
+    return cast(
+        dict[str, Any],
+        load_export_module().build_payload(service=service, con=con, meta=meta),
+    )
 
 
 def load_batch_status() -> dict[str, Any] | None:
@@ -80,10 +90,20 @@ def load_batch_status() -> dict[str, Any] | None:
     return data
 
 
-def _source_anomalies(report_day: date, window_days: int = 30) -> list[dict[str, Any]]:
-    """读取最近窗口内的 Q-NORM-SRC-ANOMALY 质量 flag（报告侧缺口来源）。"""
-    settings = Settings.load()
-    meta = open_meta(settings)
+def _source_anomalies(
+    report_day: date,
+    window_days: int = 30,
+    *,
+    meta: Any = None,
+) -> list[dict[str, Any]]:
+    """读取最近窗口内的 Q-NORM-SRC-ANOMALY 质量 flag（报告侧缺口来源）。
+
+    meta 注入（L3 同进程）时复用不关闭；缺省自开自关。
+    """
+    owned_meta = meta is None
+    if meta is None:
+        settings = Settings.load()
+        meta = open_meta(settings)
     start = (report_day - timedelta(days=window_days)).isoformat()
     try:
         rows = meta.connection.execute(
@@ -94,7 +114,8 @@ def _source_anomalies(report_day: date, window_days: int = 30) -> list[dict[str,
             (start,),
         ).fetchall()
     finally:
-        meta.close()
+        if owned_meta:
+            meta.close()
     out: list[dict[str, Any]] = []
     for dataset_id, count, last_at, detail in rows:
         out.append({
@@ -107,14 +128,22 @@ def _source_anomalies(report_day: date, window_days: int = 30) -> list[dict[str,
     return out
 
 
-def _run_failures(report_day: date, window_days: int = 30) -> list[dict[str, Any]]:
+def _run_failures(
+    report_day: date,
+    window_days: int = 30,
+    *,
+    meta: Any = None,
+) -> list[dict[str, Any]]:
     """最近窗口内「最新一次 run 仍为 FAILED/CANCELLED」的数据集（真失败）。
 
     只认最新状态：历史失败后已成功（SUCCESS/PARTIAL_SUCCESS）的数据集
     视为已恢复，不再列为当前失败；窗口外的历史失败同样排除。
+    meta 注入（L3 同进程）时复用不关闭；缺省自开自关。
     """
-    settings = Settings.load()
-    meta = open_meta(settings)
+    owned_meta = meta is None
+    if meta is None:
+        settings = Settings.load()
+        meta = open_meta(settings)
     start = (report_day - timedelta(days=window_days)).isoformat()
     try:
         rows = meta.connection.execute(
@@ -134,7 +163,8 @@ def _run_failures(report_day: date, window_days: int = 30) -> list[dict[str, Any
             (start, start),
         ).fetchall()
     finally:
-        meta.close()
+        if owned_meta:
+            meta.close()
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
     for dataset_id, source_id, status, started_at, error_summary, fail_count, enabled in rows:
@@ -449,15 +479,24 @@ def _rrp_zero(rules: dict[str, Any]) -> bool:
     return False
 
 
-def build_facts(report_day: date, report_dir: Path | None = None) -> dict[str, Any]:
-    payload = build_payload()
+def build_facts(
+    report_day: date,
+    report_dir: Path | None = None,
+    *,
+    service: Any = None,
+    con: Any = None,
+    meta: Any = None,
+) -> dict[str, Any]:
+    """事实装配（L3 同进程注入：service/con/meta 齐备时穿透到 export_data
+    与 meta 侧查询，避免报告进程重复自开连接）。"""
+    payload = build_payload(service=service, con=con, meta=meta)
     cutoffs = payload.get("cutoffs", {})
     rows = build_freshness(cutoffs, report_day)
     metrics = compute_metrics(payload)
     regime = compute_regime(payload)
     rules = backtest_rules(payload, report_day)
-    failures = _run_failures(report_day)
-    anomalies = _source_anomalies(report_day)
+    failures = _run_failures(report_day, meta=meta)
+    anomalies = _source_anomalies(report_day, meta=meta)
     # 硬失败置顶：先于序列滞后与源侧噪音进入 needs_check 分组
     gaps = failures + build_gaps(rows)
     for item in anomalies:

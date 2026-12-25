@@ -31,6 +31,7 @@ import sys
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import polars as pl
 from tga_common import Classification, Taxonomy, config_hash, load_taxonomy
@@ -946,14 +947,21 @@ def run_reconstruct(
     dry_run: bool = False,
     report: bool = True,
     report_dir: Path | None = None,
+    meta: Any = None,
+    service: Any = None,
 ) -> tuple[int, dict]:
     """执行 Model 0 重建。返回 (退出码, 摘要 dict)。
 
     report_dir：报告输出目录（None → reports/tga/）。
+    meta/service：L3 同进程注入（报告链共享连接与 entity 分区清单缓存）；
+    两者齐备时复用不关闭，任一缺省自开自关。
     """
-    meta = open_meta(settings)
+    owned_meta = meta is None
+    if owned_meta:
+        meta = open_meta(settings)
     try:
-        service, _ = open_query_service(settings, meta)
+        if service is None:
+            service, _ = open_query_service(settings, meta)
         taxonomy = load_taxonomy()
         config_h = config_hash(taxonomy)
 
@@ -1145,7 +1153,8 @@ def run_reconstruct(
         print(f"完成：报告 {report_path}；验收 {passed}/{len(acceptance)} PASS")
         return (0 if passed == len(acceptance) else 1), summary
     finally:
-        meta.close()
+        if owned_meta:
+            meta.close()
 
 
 def main() -> int:

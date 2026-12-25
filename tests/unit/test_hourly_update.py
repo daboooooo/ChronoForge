@@ -52,6 +52,7 @@ def _setup_sandbox(tmp_path: Path) -> dict[str, Path]:
         "  'schema_version': '1.0',\n"
         "  'status': status,\n"
         "  'exit_code': rc,\n"
+        "  'sources': ['fred_daily', 'treasury_fiscal'],\n"
         "  'counts': {\n"
         "    'total': 2, 'ok': 1, 'covered': 0,\n"
         "    'warnings': 0 if failed else 1,\n"
@@ -80,9 +81,45 @@ def _setup_sandbox(tmp_path: Path) -> dict[str, Path]:
     tga_marker = tmp_path / "tga_called"
     _write(
         scripts / "tga_reconstruct.py",
-        "import pathlib\n"
+        "import os, pathlib\n"
         f"pathlib.Path({str(tga_marker)!r}).write_text('called', encoding='utf-8')\n"
-        "raise SystemExit(0)\n",
+        "raise SystemExit(int(os.environ.get('FAKE_TGA_RC', '0')))\n",
+    )
+
+    plot_marker = tmp_path / "plot_called"
+    _write(
+        scripts / "plot_fake.py",
+        "import os, pathlib\n"
+        f"pathlib.Path({str(plot_marker)!r}).write_text('called', encoding='utf-8')\n"
+        "raise SystemExit(int(os.environ.get('FAKE_PLOT_RC', '0')))\n",
+    )
+
+    forecast_marker = tmp_path / "forecast_called"
+    _write(
+        scripts / "tga_forecast.py",
+        "import os, pathlib\n"
+        f"pathlib.Path({str(forecast_marker)!r}).write_text('called', encoding='utf-8')\n"
+        "raise SystemExit(int(os.environ.get('FAKE_FORECAST_RC', '0')))\n",
+    )
+
+    # 报告链桩（L3 收敛后 shell 只调本入口）：按真实链的 rc 契约转发
+    # 到上述假脚本——batch 段跑 tga+plot（图表失败仅警告），report 段
+    # 跑 daily_liquidity_report；--skip-report/--only-report 分段语义。
+    _write(
+        scripts / "run_report_chain.py",
+        "import subprocess, sys\n"
+        "from pathlib import Path\n"
+        "scripts = Path(__file__).resolve().parent\n"
+        "argv = sys.argv[1:]\n"
+        "def _run(name):\n"
+        "    return subprocess.call([sys.executable, str(scripts / name)])\n"
+        "rc = 0\n"
+        "if '--only-report' not in argv:\n"
+        "    rc = _run('tga_reconstruct.py')\n"
+        "    _run('plot_fake.py')\n"
+        "if '--skip-report' not in argv:\n"
+        "    rc = _run('daily_liquidity_report.py')\n"
+        "raise SystemExit(rc)\n",
     )
 
     return {
@@ -90,6 +127,8 @@ def _setup_sandbox(tmp_path: Path) -> dict[str, Path]:
         "uv": uv,
         "report_marker": marker,
         "tga_marker": tga_marker,
+        "plot_marker": plot_marker,
+        "forecast_marker": forecast_marker,
     }
 
 
@@ -133,8 +172,10 @@ def test_run_partial_only_is_ok_with_warnings_and_runs_everything(tmp_path: Path
     assert status["warnings"][0]["dataset_id"] == "ds_partial"
     assert status["failures"] == []
     assert status["report"]["exit_code"] == 0
+    assert status["sources"] == "fred_daily,treasury_fiscal"
     assert sandbox["report_marker"].exists()
     assert sandbox["tga_marker"].exists()
+    assert sandbox["forecast_marker"].exists()
     run_log = sandbox["project"] / "var" / "log" / "run_batch.log"
     assert run_log.exists()
     assert "fake backfill ok_with_warnings" in run_log.read_text(encoding="utf-8")
@@ -183,3 +224,61 @@ def test_daily_hard_failure_marks_failed_and_still_records_report(tmp_path: Path
     assert not sandbox["tga_marker"].exists()
     assert sandbox["report_marker"].exists()
     assert status["report"]["exit_code"] == 0
+
+
+def test_run_plot_failure_does_not_fail_batch_or_block_report(tmp_path: Path) -> None:
+    """辅助图表失败只记警告；数据成功时仍应为 ok/ok_with_warnings 并生成日报。"""
+    sandbox = _setup_sandbox(tmp_path)
+    proc = _run_command(
+        sandbox, "run", FAKE_RC="0", FAKE_STATUS="ok_with_warnings", FAKE_PLOT_RC="1"
+    )
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    status = _batch_status(sandbox)
+    assert status["status"] == "ok_with_warnings"
+    assert status["exit_code"] == 0
+    assert sandbox["tga_marker"].exists()
+    assert sandbox["plot_marker"].exists()
+    assert sandbox["report_marker"].exists()
+    assert status["report"]["exit_code"] == 0
+
+
+def test_run_tga_forecast_failure_does_not_fail_batch(tmp_path: Path) -> None:
+    """TGA 基准预测失败只记日志，不影响数据批次与日报。"""
+    sandbox = _setup_sandbox(tmp_path)
+    proc = _run_command(
+        sandbox, "run", FAKE_RC="0", FAKE_STATUS="ok", FAKE_FORECAST_RC="1"
+    )
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    status = _batch_status(sandbox)
+    assert status["status"] == "ok"
+    assert status["exit_code"] == 0
+    assert sandbox["forecast_marker"].exists()
+    assert sandbox["report_marker"].exists()
+
+
+def test_run_tga_acceptance_rc1_is_warning_not_failure(tmp_path: Path) -> None:
+    """TGA 验收门禁 rc=1（历史异常项）不应把数据批次判失败。"""
+    sandbox = _setup_sandbox(tmp_path)
+    proc = _run_command(
+        sandbox, "run", FAKE_RC="0", FAKE_STATUS="ok", FAKE_TGA_RC="1"
+    )
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    status = _batch_status(sandbox)
+    assert status["status"] == "ok"
+    assert status["exit_code"] == 0
+    assert sandbox["report_marker"].exists()
+
+
+def test_daily_tga_acceptance_rc1_does_not_downgrade_batch(tmp_path: Path) -> None:
+    sandbox = _setup_sandbox(tmp_path)
+    proc = _run_command(
+        sandbox, "daily", FAKE_RC="0", FAKE_STATUS="ok", FAKE_TGA_RC="1"
+    )
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    status = _batch_status(sandbox)
+    assert status["status"] == "ok"
+    assert status["exit_code"] == 0
