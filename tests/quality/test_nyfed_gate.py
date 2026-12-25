@@ -17,6 +17,7 @@ import pytest
 
 from chronoforge.config.settings import Settings
 from chronoforge.connectors.base import FetchRequest, RawBatch
+from chronoforge.connectors.http_obs import HttpObs
 from chronoforge.connectors.nyfed import _BASE_URL, _ENDPOINT, NYFedConnector
 from chronoforge.exceptions import QualityError
 from chronoforge.pipeline.runner import PipelineRunner, RunContext
@@ -52,6 +53,9 @@ class _SilentDropConnector(NYFedConnector):
     """注入的坏实现：fetch 有数据，normalize 静默返回 []，不上报 note_skip。"""
 
     def __init__(self, payload: dict[str, object]) -> None:
+        # 不调 super().__init__（无 HTTP client），但 _ConnectorObs 协议
+        # 的 request_count/retry_count property 需要计数器存在
+        self._http_obs = HttpObs()
         self._payload = payload
 
     def fetch(self, request: FetchRequest):  # type: ignore[override]

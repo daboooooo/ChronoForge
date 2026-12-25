@@ -43,6 +43,7 @@ from chronoforge.connectors.errors import (
     SchemaError,
     TransportError,
 )
+from chronoforge.connectors.http_obs import HttpObs, observed_event_hooks
 from chronoforge.connectors.normalize_stats import note_skip
 from chronoforge.connectors.ratelimit import RateLimiter
 from chronoforge.models.base import BaseRecord
@@ -106,16 +107,28 @@ class AlternativeConnector(DataConnector):
         # 支持 HTTP_PROXY / HTTPS_PROXY 环境变量（ccxt 不读环境变量的教训：
         # httpx 也必须显式传 proxy，部分被墙网络环境仅代理可达）
         proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("HTTP_PROXY")
+        self._http_obs = HttpObs()
         self._client = httpx.Client(
             base_url=_BASE_URL,
             timeout=self._http_timeout_s,
             headers={"User-Agent": "ChronoForge/alternative"},
             proxy=proxy or None,
+            event_hooks=observed_event_hooks(self._http_obs),
         )
         self._rate_limiter = RateLimiter(
             rate=_DEFAULT_RATE / 60.0,
             burst=_DEFAULT_BURST,
         )
+
+    @property
+    def request_count(self) -> int:
+        """_ConnectorObs（D13 L7）：HTTP 响应计数。"""
+        return self._http_obs.request_count
+
+    @property
+    def retry_count(self) -> int:
+        """_ConnectorObs（D13 L7）：连接器内部重试计数。"""
+        return self._http_obs.retry_count
 
     def capabilities(self) -> CapabilityMatrix:
         """能力矩阵（日频 NUMBER，全历史无限制）。"""

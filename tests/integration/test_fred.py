@@ -32,6 +32,7 @@ from chronoforge.connectors.fred import (
     FREDConnector,
     _FREDSettings,
 )
+from chronoforge.connectors.http_obs import HttpObs
 from chronoforge.models.enums import CanonicalType, QualityStatus
 from chronoforge.models.macro import NUMBER
 
@@ -137,6 +138,7 @@ def _create_mock_connector(
     conn._rate_limiter = mock_rate_limiter
     conn._api_key = "test_key"
     conn._revision_window_days = 60
+    conn._http_obs = HttpObs()
     # 默认预置元数据缓存，避免既有 fetch 用例额外命中 /series；
     # 元数据相关用例会清空缓存并显式调度该端点。
     _meta = {"units": "Percent", "seasonal_adjustment": "Seasonally Adjusted"}
@@ -1385,3 +1387,224 @@ class TestGWT:
         assert missing_record.release_time == expected_release
 
         conn.close()
+
+
+# ── D13 L1/L7：请求合并与观测计数 ─────────────────────────────────────
+
+
+class TestRequestMerging:
+    """D13 L1：增量路径请求数 280 → 93（每序列恰 2 请求）。
+
+    - L1-1：有界修订窗口（≤2000 天）免 /series/vintagedates 探测；
+    - L1-2：元数据缓存进程级共享（跨连接器实例不重复拉 /series）。
+    """
+
+    @staticmethod
+    def _conn_with_capture(
+        captures: list[str],
+        obs_payload: dict[str, Any] | None = None,
+        series_payload: dict[str, Any] | None = None,
+    ) -> FREDConnector:
+        """__new__ 构造 + 端点捕获 dispatcher（元数据缓存隔离为实例级）。"""
+        obs_payload = obs_payload or {"observations": []}
+        series_payload = series_payload or {
+            "seriess": [{"units": "Percent", "seasonal_adjustment": "SA"}]
+        }
+
+        def _dispatcher(endpoint: str, params: dict[str, Any] | None = None):
+            captures.append(endpoint)
+            if endpoint == "/series":
+                return _mock_response_from_dict(series_payload)
+            if endpoint == "/series/vintagedates":
+                return _mock_response_from_dict(
+                    {"count": 0, "vintage_dates": []}
+                )
+            return _mock_response_from_dict(obs_payload)
+
+        mock_client = MagicMock()
+        mock_client.get.side_effect = _dispatcher
+        conn, _ = _create_mock_connector({})
+        conn._client = mock_client
+        conn._series_meta_cache = {}  # 实例级隔离，避免共享缓存串用例
+        return conn
+
+    @staticmethod
+    def _recent_request(series_id: str = "UNRATE") -> FetchRequest:
+        today = datetime.now(UTC).date()
+        return FetchRequest(
+            dataset_id=f"fred:{series_id}",
+            params={"series_id": series_id},
+            start=datetime.combine(today - timedelta(days=7), datetime.min.time()),
+            end=datetime.combine(today, datetime.min.time()),
+            cursor=None,
+        )
+
+    def test_bounded_window_skips_vintagedates(self) -> None:
+        """有界窗口增量路径 → 恰 2 请求（/series + observations），无 vintagedates。"""
+        captures: list[str] = []
+        conn = self._conn_with_capture(captures)
+
+        list(conn.fetch(self._recent_request()))
+
+        assert captures == ["/series", "/series/observations"]
+        conn.close()
+
+    def test_warm_metadata_cache_single_request(self) -> None:
+        """同进程第二个实例（缓存已热）→ 单请求，仅 observations。"""
+        captures_first: list[str] = []
+        conn1 = self._conn_with_capture(captures_first)
+        list(conn1.fetch(self._recent_request()))
+        assert captures_first == ["/series", "/series/observations"]
+        cache = conn1._series_meta_cache
+
+        captures_second: list[str] = []
+        conn2 = self._conn_with_capture(captures_second)
+        conn2._series_meta_cache = cache  # 模拟同进程新实例复用共享缓存
+        list(conn2.fetch(self._recent_request()))
+
+        assert captures_second == ["/series/observations"]
+        conn1.close()
+        conn2.close()
+
+    def test_huge_revision_window_falls_back_to_vintagedates(self) -> None:
+        """窗口跨度 > 2000 天 → 快路径不成立，仍走 vintagedates 探测。"""
+        captures: list[str] = []
+        conn = self._conn_with_capture(captures)
+        conn._revision_window_days = 3000  # 单窗上界不可证 → 回退探测
+
+        list(conn.fetch(self._recent_request()))
+
+        assert "/series/vintagedates" in captures
+        conn.close()
+
+    def test_full_vintage_backfill_keeps_vintagedates(self) -> None:
+        """显式历史回补（revision_window_start=None）→ 探测路径保留。"""
+        captures: list[str] = []
+        conn = self._conn_with_capture(captures)
+
+        request = FetchRequest(
+            dataset_id="fred:UNRATE",
+            params={"series_id": "UNRATE"},
+            start=datetime(2020, 1, 1),
+            end=datetime(2020, 3, 31),
+            cursor=None,
+        )
+        list(conn.fetch(request))
+
+        assert "/series/vintagedates" in captures
+        conn.close()
+
+    def test_cursor_continuation_uses_bounded_window(self) -> None:
+        """生产批次形态：backfill 模式 start=2021 + cursor 非空 → 有界窗口。
+
+        backfill_datasets 恒 mode=backfill + start=DEFAULT_START，fred 为
+        full_window 配置 → chunk request.start 早于修订窗口；D13 L1-1 前
+        该形态判为历史回补走 FLOOR（每序列 3-10 请求）。cursor 非空 =
+        续跑轮 → 有界窗口 + 免 vintagedates。
+        """
+        captures: list[str] = []
+        conn = self._conn_with_capture(captures)
+
+        request = FetchRequest(
+            dataset_id="fred:UNRATE",
+            params={"series_id": "UNRATE"},
+            start=datetime(2021, 1, 1),
+            end=datetime(2026, 12, 24),
+            cursor="2026-12-24T06:05:08",  # checkpoint 存在 = 续跑轮
+        )
+        list(conn.fetch(request))
+
+        assert captures == ["/series", "/series/observations"]
+        params = conn._client.get.call_args_list[-1].kwargs.get("params", {})
+        assert params["realtime_start"] != "1776-07-04"  # 非 FLOOR
+        conn.close()
+
+    def test_cursor_continuation_keeps_full_obs_window(self) -> None:
+        """有界 realtime 窗口不裁剪观测窗口（老观测日期的修订仍可捕获）。"""
+        conn = self._conn_with_capture([])
+        request = FetchRequest(
+            dataset_id="fred:UNRATE",
+            params={"series_id": "UNRATE"},
+            start=datetime(2021, 1, 1),
+            end=datetime(2026, 12, 24),
+            cursor="2026-12-24T06:05:08",
+        )
+        list(conn.fetch(request))
+        params = conn._client.get.call_args_list[-1].kwargs.get("params", {})
+        assert params["observation_start"] == "2021-01-01"
+        conn.close()
+
+    def test_window_fits_single_boundary(self) -> None:
+        """_window_fits_single 边界：≤2000 天成立、>2000 天不成立、非法值不成立。"""
+        conn, _ = _create_mock_connector({})
+        today = datetime.now(UTC).date()
+        assert conn._window_fits_single(
+            (today - timedelta(days=1999)).isoformat()
+        )  # span = 2000 → 成立
+        assert not conn._window_fits_single(
+            (today - timedelta(days=2000)).isoformat()
+        )  # span = 2001 → 不成立
+        assert not conn._window_fits_single("not-a-date")
+        conn.close()
+
+
+class TestHttpObs:
+    """D13 L7：request_count 经 httpx response 事件钩子计数。"""
+
+    @staticmethod
+    def _handler(request: httpx.Request) -> httpx.Response:
+        """MockTransport：按路径分发 /series 元数据与 observations。"""
+        if request.url.path.endswith("/fred/series"):
+            payload: dict[str, Any] = {
+                "seriess": [
+                    {"units": "Percent", "seasonal_adjustment": "SA"}
+                ]
+            }
+        else:
+            payload = {"observations": []}
+        return httpx.Response(200, json=payload, request=request)
+
+    def test_real_client_counts_requests(self) -> None:
+        """MockTransport 走真实 httpx.Client → 事件钩子逐响应计数。"""
+        today = datetime.now(UTC).date()
+        conn = FREDConnector(
+            _FREDSettings(api_key="test_key", revision_window_days=60)
+        )
+        conn._client = httpx.Client(
+            base_url="https://api.stlouisfed.org/fred",
+            transport=httpx.MockTransport(self._handler),
+            event_hooks={"response": [conn._http_obs.on_response]},
+        )
+        # 元数据缓存隔离（不污染其他用例的共享缓存）
+        conn._series_meta_cache = {}
+        original = FREDConnector._SERIES_META_CACHE
+        FREDConnector._SERIES_META_CACHE = conn._series_meta_cache
+        try:
+            request = FetchRequest(
+                dataset_id="fred:UNRATE",
+                params={"series_id": "UNRATE"},
+                start=datetime.combine(
+                    today - timedelta(days=7), datetime.min.time()
+                ),
+                end=datetime.combine(today, datetime.min.time()),
+                cursor=None,
+            )
+            assert conn.request_count == 0
+            list(conn.fetch(request))
+            # /series 元数据 + /series/observations（无 vintagedates）
+            assert conn.request_count == 2
+        finally:
+            FREDConnector._SERIES_META_CACHE = original
+            conn.close()
+
+    def test_obs_protocol_compatible(self) -> None:
+        """FREDConnector 满足 runner._ConnectorObs 协议（isinstance）。"""
+        from chronoforge.pipeline.runner import _ConnectorObs
+
+        conn = FREDConnector(_FREDSettings(api_key="test_key"))
+        try:
+            assert isinstance(conn, _ConnectorObs)
+            assert conn.request_count == 0
+            assert conn.retry_count == 0
+        finally:
+            conn.close()

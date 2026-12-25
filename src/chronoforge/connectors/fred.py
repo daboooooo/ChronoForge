@@ -32,7 +32,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 
 import httpx
 
@@ -51,6 +51,7 @@ from chronoforge.connectors.errors import (
     SchemaError,
     TransportError,
 )
+from chronoforge.connectors.http_obs import HttpObs, observed_event_hooks
 from chronoforge.connectors.normalize_stats import note_skip
 from chronoforge.connectors.ratelimit import RateLimiter
 from chronoforge.models.base import BaseRecord
@@ -98,6 +99,12 @@ class FREDConnector(DataConnector):
 
     source_id = "fred"
 
+    # D13 L1-2：系列元数据（units/seasonal_adjustment）进程级缓存。
+    # build_connector 每 dataset 新建实例，实例级缓存跨 dataset 不生效
+    # （93 序列 = 93 次冗余 /series 请求）；同 series_id 元数据恒定，
+    # 提升为类级共享。GIL 下 dict 读写安全，竞态至多重复拉一次（正确性不变）。
+    _SERIES_META_CACHE: ClassVar[dict[str, dict[str, str]]] = {}
+
     def __init__(self, settings: Settings | _FREDSettings | None = None) -> None:
         if settings is None:
             settings = Settings.load()
@@ -116,19 +123,32 @@ class FREDConnector(DataConnector):
             self._http_timeout_s = settings.http_timeout_s
             self._revision_window_days = settings.revision_window_days
 
-        # 系列元数据（units/seasonal_adjustment）单次获取后缓存（审计 M7）
-        self._series_meta_cache: dict[str, dict[str, str]] = {}
+        # 系列元数据（units/seasonal_adjustment）单次获取后缓存（审计 M7）；
+        # D13 L1-2：类级共享（见 _SERIES_META_CACHE）
+        self._series_meta_cache = FREDConnector._SERIES_META_CACHE
+        self._http_obs = HttpObs()
         self._client = self._init_client()
         self._rate_limiter = RateLimiter(
             rate=_DEFAULT_RATE / 60.0,
             burst=_DEFAULT_BURST,
         )
 
+    @property
+    def request_count(self) -> int:
+        """_ConnectorObs（D13 L7）：HTTP 响应计数。"""
+        return self._http_obs.request_count
+
+    @property
+    def retry_count(self) -> int:
+        """_ConnectorObs（D13 L7）：连接器内部重试计数（本连接器无内部重试）。"""
+        return self._http_obs.retry_count
+
     def _init_client(self) -> httpx.Client:
         """初始化 httpx Client。"""
         return httpx.Client(
             base_url="https://api.stlouisfed.org/fred",
             timeout=self._http_timeout_s,
+            event_hooks=observed_event_hooks(self._http_obs),
         )
 
     def capabilities(self) -> CapabilityMatrix:
@@ -172,6 +192,14 @@ class FREDConnector(DataConnector):
     def fetch(self, request: FetchRequest) -> Iterator[RawBatch]:
         """获取 FRED 观测值数据（D04 §4.6）。
 
+        窗口选择（D13 L1-1）：request.cursor 非空（续跑轮，历史已在库）
+        或 start 落在修订窗口内 → 有界 realtime 窗口（60 天修订捕获，
+        免 vintagedates 探测）；显式首回填（无 cursor 且 start 早于窗口）
+        → FLOOR 全 vintage 真值。FLOOR→有界切换后，续跑轮对窗口前 vintage
+        的旧观测日期会入库一行 clamp 回退行（normalize 取观测次日，键稳定
+        不逐日漂移）；as-of 视图按 revision_time 取最大，真 vintage 行不被
+        回退行遮挡。
+
         Args:
             request: 包含 series_id 参数，start/end 为观测时间窗口。
 
@@ -190,8 +218,16 @@ class FREDConnector(DataConnector):
         )
 
         # 审计 M7：修订回补限制在可配置 realtime 窗口（默认 60 天），
-        # 不做每次全历史重拉。显式历史回补（无 start 或 start 早于窗口）
-        # 仍取全 vintage 真值——否则历史观测拿不到真实 release_time。
+        # 不做每次全历史重拉。显式历史回补仍取全 vintage 真值——否则
+        # 历史观测拿不到真实 release_time。
+        #
+        # D13 L1-1：有界窗口的判定加入 cursor 信号。生产 daily/loop 批次
+        # 恒为 backfill 模式 + start=2021（full_window 配置），旧判定
+        # 「start 早于窗口 → FLOOR」使 60 天修订窗从未生效（每序列 3-10
+        # 次请求：vintagedates 分页 + observations 多窗）。但 request.cursor
+        # 非空 = 续跑轮（checkpoint 存在，历史数据已在库）→ 修订捕获语义
+        # 成立，走有界窗口；只有显式首回填（无 cursor 且 start 早于窗口）
+        # 才取 FLOOR 真 vintage。
         window_start: str | None = None
         realtime_start = _REALTIME_START_FLOOR
         if self._revision_window_days > 0:
@@ -199,12 +235,11 @@ class FREDConnector(DataConnector):
                 datetime.now(UTC).date()
                 - timedelta(days=self._revision_window_days)
             ).isoformat()
-            if request.start is None or request.start.date() < date.fromisoformat(
-                bounded_start
-            ):
-                # 历史回补：保留真实 vintage（一次显式回补，不是每次重拉）
-                window_start = None
-            else:
+            recent_window = (
+                request.start is not None
+                and request.start.date() >= date.fromisoformat(bounded_start)
+            )
+            if request.cursor is not None or recent_window:
                 window_start = bounded_start
                 realtime_start = bounded_start
 
@@ -253,7 +288,15 @@ class FREDConnector(DataConnector):
             RawBatch 合并后的原始响应。
         """
         windows: list[tuple[str | None, str | None]]
-        if realtime_start:
+        if revision_window_start is not None and self._window_fits_single(
+            revision_window_start
+        ):
+            # D13 L1-1：有界修订窗口快路径。窗口跨度 ≤ _OBS_VINTAGE_WINDOW
+            # 天时，窗口内 vintage 日数上界 = 跨度+1 ≤ 2000 恒成立，
+            # 切窗判断可证走单窗 → 免 /series/vintagedates 往返
+            # （增量路径每序列省 1 请求；60 天窗口下上界 61）。
+            windows = [(realtime_start, None)]
+        elif realtime_start:
             vintage_dates = self._fetch_vintage_dates(
                 series_id, realtime_start
             )
@@ -368,6 +411,19 @@ class FREDConnector(DataConnector):
         }
         self._series_meta_cache[series_id] = metadata
         return metadata
+
+    def _window_fits_single(self, revision_window_start: str) -> bool:
+        """有界修订窗口是否可证明单窗（免 vintagedates 探测）。
+
+        窗口跨度（含右端今天）+1 ≤ _OBS_VINTAGE_WINDOW 时，窗口内 vintage
+        日数上界不超过 _OBS_VINTAGE_WINDOW，切窗判断恒走单窗。
+        """
+        try:
+            window_start = date.fromisoformat(revision_window_start[:10])
+        except ValueError:
+            return False
+        span_days = (datetime.now(UTC).date() - window_start).days + 1
+        return span_days <= _OBS_VINTAGE_WINDOW
 
     def _fetch_vintage_dates(
         self, series_id: str, realtime_start: str

@@ -39,6 +39,7 @@ from chronoforge.connectors.errors import (
     TransportError,
     map_http_status,
 )
+from chronoforge.connectors.http_obs import HttpObs, observed_event_hooks
 from chronoforge.connectors.normalize_stats import note_skip
 from chronoforge.connectors.ratelimit import RateLimiter
 from chronoforge.models.base import BaseRecord
@@ -129,16 +130,28 @@ class DeribitConnector(DataConnector):
         base_url = getattr(settings, "base_url", "https://www.deribit.com")
         # 请求路径已含 /api/v2 前缀；注册表 base_url 可能带同样后缀，剥掉防双重前缀
         base_url = base_url.removesuffix("/api/v2").rstrip("/")
+        self._http_obs = HttpObs()
         self._client = httpx.Client(
             base_url=base_url,
             timeout=timeout,
             headers={"User-Agent": "ChronoForge/deribit"},
+            event_hooks=observed_event_hooks(self._http_obs),
         )
         self._rate_limiter = RateLimiter(
             rate=_DERIBIT_REQ_PER_MIN / 60.0,
             burst=_DERIBIT_REQ_PER_MIN,
         )
         self._resolver = InstrumentResolver()
+
+    @property
+    def request_count(self) -> int:
+        """_ConnectorObs（D13 L7）：HTTP 响应计数。"""
+        return self._http_obs.request_count
+
+    @property
+    def retry_count(self) -> int:
+        """_ConnectorObs（D13 L7）：连接器内部重试计数。"""
+        return self._http_obs.retry_count
 
     def capabilities(self) -> CapabilityMatrix:
         """返回连接器能力矩阵（D04 §4.3）。"""

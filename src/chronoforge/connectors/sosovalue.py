@@ -51,6 +51,7 @@ from chronoforge.connectors.errors import (
     SchemaError,
     TransportError,
 )
+from chronoforge.connectors.http_obs import HttpObs, observed_event_hooks
 from chronoforge.connectors.normalize_stats import note_skip
 from chronoforge.connectors.ratelimit import RateLimiter
 from chronoforge.models.base import BaseRecord
@@ -124,11 +125,22 @@ class SoSoValueConnector(DataConnector):
             )
             self._http_timeout_s = settings.http_timeout_s
 
+        self._http_obs = HttpObs()
         self._client = self._init_client()
         self._rate_limiter = RateLimiter(
             rate=_DEFAULT_RATE / 60.0,
             burst=_DEFAULT_BURST,
         )
+
+    @property
+    def request_count(self) -> int:
+        """_ConnectorObs（D13 L7）：HTTP 响应计数。"""
+        return self._http_obs.request_count
+
+    @property
+    def retry_count(self) -> int:
+        """_ConnectorObs（D13 L7）：连接器内部重试计数。"""
+        return self._http_obs.retry_count
 
     def _init_client(self) -> httpx.Client:
         """初始化 httpx Client（API key 走 header）。"""
@@ -136,6 +148,7 @@ class SoSoValueConnector(DataConnector):
             base_url=_BASE_URL,
             timeout=self._http_timeout_s,
             headers={"x-soso-api-key": self._api_key},
+            event_hooks=observed_event_hooks(self._http_obs),
         )
 
     def capabilities(self) -> CapabilityMatrix:

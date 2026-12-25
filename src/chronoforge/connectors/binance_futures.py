@@ -37,6 +37,7 @@ from chronoforge.connectors.errors import (
     TransportError,
     map_http_status,
 )
+from chronoforge.connectors.http_obs import HttpObs, observed_event_hooks
 from chronoforge.connectors.normalize_stats import note_skip
 from chronoforge.connectors.ratelimit import RateLimiter
 from chronoforge.models.base import BaseRecord
@@ -107,15 +108,27 @@ class BinanceFuturesConnector(DataConnector):
         self._settings: Any = settings
         timeout = getattr(settings, "http_timeout_s", 30.0)
         base_url = getattr(settings, "base_url", "https://fapi.binance.com")
+        self._http_obs = HttpObs()
         self._client = httpx.Client(
             base_url=base_url,
             timeout=timeout,
             headers={"User-Agent": "ChronoForge/binance_futures"},
+            event_hooks=observed_event_hooks(self._http_obs),
         )
         self._rate_limiter = RateLimiter(
             rate=_BINFREQ_PER_MIN / 60.0,
             burst=_BINFREQ_PER_MIN,
         )
+
+    @property
+    def request_count(self) -> int:
+        """_ConnectorObs（D13 L7）：HTTP 响应计数。"""
+        return self._http_obs.request_count
+
+    @property
+    def retry_count(self) -> int:
+        """_ConnectorObs（D13 L7）：连接器内部重试计数。"""
+        return self._http_obs.retry_count
 
     def capabilities(self) -> CapabilityMatrix:
         """返回连接器能力矩阵（D04 §4.2）。"""

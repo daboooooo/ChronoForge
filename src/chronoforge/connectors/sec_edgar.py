@@ -39,6 +39,7 @@ from chronoforge.connectors.errors import (
     SchemaError,
     TransportError,
 )
+from chronoforge.connectors.http_obs import HttpObs, observed_event_hooks
 from chronoforge.connectors.normalize_stats import note_skip
 from chronoforge.connectors.ratelimit import RateLimiter
 from chronoforge.models.base import BaseRecord
@@ -84,10 +85,21 @@ class SECEdgarConnector(DataConnector):
         version = "0.1.0"
         self.user_agent = f"ChronoForge/{version} research ({contact_email})"
         self._settings = settings
+        self._http_obs = HttpObs()
         self._client = self._make_client()
         self._rate_limiter = RateLimiter(
             rate=_DEFAULT_RATE, burst=_DEFAULT_BURST
         )
+
+    @property
+    def request_count(self) -> int:
+        """_ConnectorObs（D13 L7）：HTTP 响应计数。"""
+        return self._http_obs.request_count
+
+    @property
+    def retry_count(self) -> int:
+        """_ConnectorObs（D13 L7）：连接器内部重试计数。"""
+        return self._http_obs.retry_count
 
     def _make_client(self) -> httpx.Client:
         """构造 SEC client（D04 §4.7 User-Agent 必填）。"""
@@ -95,6 +107,7 @@ class SECEdgarConnector(DataConnector):
             base_url="https://data.sec.gov/submissions",
             headers={"User-Agent": self.user_agent},
             timeout=self._settings.http_timeout_s,
+            event_hooks=observed_event_hooks(self._http_obs),
         )
 
     def capabilities(self) -> CapabilityMatrix:

@@ -57,6 +57,7 @@ from chronoforge.connectors.base import (
     RawBatch,
 )
 from chronoforge.connectors.errors import ProviderError, RateLimitError, SchemaError, TransportError
+from chronoforge.connectors.http_obs import HttpObs, observed_event_hooks
 from chronoforge.connectors.normalize_stats import note_skip
 from chronoforge.connectors.ratelimit import RateLimiter
 from chronoforge.models.base import BaseRecord
@@ -180,6 +181,7 @@ class NYFedConnector(DataConnector):
             settings = Settings.load()
         self._http_timeout_s = getattr(settings, "http_timeout_s", 30.0)
 
+        self._http_obs = HttpObs()
         self._client = httpx.Client(
             base_url=_BASE_URL,
             timeout=self._http_timeout_s,
@@ -187,8 +189,19 @@ class NYFedConnector(DataConnector):
             # 本机系统代理对该主机的 TLS 握手会失败（实测），curl 直连正常；
             # 公开端点无需代理，显式禁用环境代理。
             trust_env=False,
+            event_hooks=observed_event_hooks(self._http_obs),
         )
         self._rate_limiter = RateLimiter(rate=_DEFAULT_RATE / 60.0, burst=_DEFAULT_BURST)
+
+    @property
+    def request_count(self) -> int:
+        """_ConnectorObs（D13 L7）：HTTP 响应计数。"""
+        return self._http_obs.request_count
+
+    @property
+    def retry_count(self) -> int:
+        """_ConnectorObs（D13 L7）：连接器内部重试计数。"""
+        return self._http_obs.retry_count
 
     # ------------------------------------------------------------------
     # 能力与探活

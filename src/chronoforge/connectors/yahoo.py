@@ -41,6 +41,7 @@ from chronoforge.connectors.errors import (
     SchemaError,
     TransportError,
 )
+from chronoforge.connectors.http_obs import HttpObs, observed_event_hooks
 from chronoforge.connectors.normalize_stats import note_skip
 from chronoforge.connectors.ratelimit import RateLimiter
 from chronoforge.models.base import BaseRecord
@@ -130,18 +131,29 @@ class YahooConnector(DataConnector):
 
     def __init__(self, settings: Any | None = None) -> None:
         self._settings = settings or _YahooSettings()
-        self._client = self._init_client(self._settings)
+        self._http_obs = HttpObs()
+        self._client = self._init_client()
         self._rate_limiter = RateLimiter(
             rate=_DEFAULT_RATE_PER_SECOND,
             burst=_DEFAULT_BURST,
         )
         self._crumb: str | None = None
 
-    @staticmethod
-    def _init_client(settings: _YahooSettings) -> httpx.Client:
+    @property
+    def request_count(self) -> int:
+        """_ConnectorObs（D13 L7）：HTTP 响应计数。"""
+        return self._http_obs.request_count
+
+    @property
+    def retry_count(self) -> int:
+        """_ConnectorObs（D13 L7）：连接器内部重试计数。"""
+        return self._http_obs.retry_count
+
+    def _init_client(self) -> httpx.Client:
         """初始化 httpx Client。"""
         # Settings 对象可能没有 user_agent 属性（用 sec_user_agent），
         # 兼容处理：getattr 回退到 _YahooSettings 默认值
+        settings = self._settings
         user_agent = getattr(settings, "user_agent", None) or _YahooSettings.user_agent
         return httpx.Client(
             base_url="https://query1.finance.yahoo.com",
@@ -149,6 +161,7 @@ class YahooConnector(DataConnector):
             headers={
                 "User-Agent": user_agent,
             },
+            event_hooks=observed_event_hooks(self._http_obs),
         )
 
     def _ensure_crumb(self) -> None:
