@@ -423,11 +423,15 @@ def estimate_rate_smoothing(rate_level: pd.Series, macro_z: pd.DataFrame,
     res = ols(y, X, ["i_lag"] + features)
 
     rho = res["beta"][0]
+    rho_warning = None
     if not (-0.5 < rho < 1.0):  # ρ 约束在经济学合理范围
-        print(f"  警告: ρ={rho:.2f} 超出 [0,1) 合理范围，利率平滑模型结果可能不可靠")
+        message = f"ρ={rho:.2f} 超出 [0,1) 合理范围，利率平滑模型结果可能不可靠"
+        print(f"  警告: {message}")
+        rho_warning = message
 
     smooth_res = {
         "rho": float(np.clip(rho, 0.0, 0.99)),
+        "rho_warning": rho_warning,
         "phi_features": features,
         "phi_raw_beta": res["beta"][1:],  # γ
         "w_inflation": np.nan,
@@ -951,6 +955,10 @@ def _latest_str(macro: pd.DataFrame, col: str) -> str:
 
 # ── 主流程 ──────────────────────────────────────────────────────────────
 def main() -> None:
+    try:
+        sys.stdout.reconfigure(line_buffering=True)
+    except (AttributeError, ValueError):
+        pass
     print("加载本地数据库…")
     raw = load_all()
     macro = build_macro(raw)
@@ -1155,6 +1163,25 @@ def main() -> None:
     ], check=True)
 
 
+def _collect_model_warnings(results: dict) -> list[str]:
+    """递归收集各 regime/模型结果里的警告文本（去重保序）。"""
+    found: list[str] = []
+
+    def walk(node: object) -> None:
+        if isinstance(node, dict):
+            warning = node.get("rho_warning")
+            if isinstance(warning, str) and warning and warning not in found:
+                found.append(warning)
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, (list, tuple)):
+            for value in node:
+                walk(value)
+
+    walk(results)
+    return found
+
+
 def build_card_payload(macro: pd.DataFrame, results: dict,
                         inf_idx: float, emp_idx: float,
                         res_a: dict | None, verdict: str, direction: str,
@@ -1247,6 +1274,7 @@ def build_card_payload(macro: pd.DataFrame, results: dict,
 
     payload = {
         "last_date": last_date_str,
+        "warnings": _collect_model_warnings(results),
         "pressure": pressure,
         "sensitivity": sens_list,
         "macro": macro_metrics,

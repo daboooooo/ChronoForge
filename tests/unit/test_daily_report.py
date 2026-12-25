@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import date
 
 import pandas as pd
@@ -24,9 +25,7 @@ def test_trading_lag_two_skips_weekend() -> None:
 
 
 def test_freshness_marks_lagged_and_missing() -> None:
-    rows = build_freshness(
-        {"WRESBAL": "2026-10-28", "DXY": "2026-11-06"}, date(2026, 11, 9)
-    )
+    rows = build_freshness({"WRESBAL": "2026-10-28", "DXY": "2026-11-06"}, date(2026, 11, 9))
     by_code = {row.code: row for row in rows}
     assert by_code["WRESBAL"].status == "lagged"
     assert by_code["WRESBAL"].lag_days == 7
@@ -40,6 +39,50 @@ def test_non_trading_day_writes_nothing(tmp_path) -> None:
     assert result.status == "skipped"
     assert result.html_path is None
     assert list(tmp_path.iterdir()) == []
+
+
+def _fail_facts(*_args):
+    raise RuntimeError("meta db unavailable")
+
+
+def test_non_trading_default_backfills_missing_last_trading_day(tmp_path, monkeypatch) -> None:
+    """美东非交易日 + 上一交易日日报缺失 → 默认自动回补上一交易日（消除静默跳过）。"""
+    import chronoforge.report.pipeline as pipeline
+
+    monkeypatch.setattr(pipeline, "us_report_date", lambda: date(2026, 11, 8))  # 周日
+    monkeypatch.setattr(pipeline, "build_facts", _fail_facts)
+    result = run_report(output_dir=tmp_path)
+    assert result.report_date == date(2026, 11, 6)  # 上一交易日（周五）
+    assert result.status == "degraded"  # build_facts 打桩失败 → 显式降级但仍产出
+    assert result.html_path == tmp_path / "2026-11-06.html"
+    assert result.html_path.exists()
+    assert "回补" in result.message
+
+
+def test_non_trading_default_skips_when_last_trading_day_exists(tmp_path, monkeypatch) -> None:
+    """美东非交易日 + 上一交易日日报已存在 → skipped，消息明确『已存在，无需生成』。"""
+    import chronoforge.report.pipeline as pipeline
+
+    monkeypatch.setattr(pipeline, "us_report_date", lambda: date(2026, 11, 8))  # 周日
+    (tmp_path / "2026-11-06.html").write_text("<html></html>", encoding="utf-8")
+    result = run_report(output_dir=tmp_path)
+    assert result.status == "skipped"
+    assert result.report_date == date(2026, 11, 6)
+    assert result.html_path is None
+    assert "已存在" in result.message and "无需生成" in result.message
+    # 不写任何新文件（不重建 index、不动既有产物）
+    assert [p.name for p in tmp_path.iterdir()] == ["2026-11-06.html"]
+
+
+def test_trading_day_default_generates_for_today(tmp_path, monkeypatch) -> None:
+    """美东交易日 → 默认仍生成当日日报（回补不改变交易日行为）。"""
+    import chronoforge.report.pipeline as pipeline
+
+    monkeypatch.setattr(pipeline, "us_report_date", lambda: date(2026, 11, 9))  # 周一
+    monkeypatch.setattr(pipeline, "build_facts", _fail_facts)
+    result = run_report(output_dir=tmp_path)
+    assert result.report_date == date(2026, 11, 9)
+    assert (tmp_path / "2026-11-09.html").exists()
 
 
 def test_data_build_failure_still_writes_report(tmp_path, monkeypatch) -> None:
@@ -66,28 +109,28 @@ def test_source_anomaly_flag_is_consumed_as_gap(tmp_path, monkeypatch) -> None:
 
     meta = MetaStore(str(tmp_path))
     meta.migrate()
-    meta.add_quality_flags([
-        {
-            "record_key": "normalize-source-anomaly:run-1:1",
-            "dataset_id": "fred_series_DGS10",
-            "rule_id": "Q-NORM-SRC-ANOMALY",
-            "severity": "WARNING",
-            "detail": "normalize source anomaly: 1/1 min_units=10",
-            "run_id": "run-1",
-        },
-        {
-            "record_key": "normalize-source-anomaly:run-2:1",
-            "dataset_id": "fred_series_DGS10",
-            "rule_id": "Q-NORM-SRC-ANOMALY",
-            "severity": "WARNING",
-            "detail": "normalize source anomaly: 2/2 min_units=10",
-            "run_id": "run-2",
-        },
-    ])
-    monkeypatch.setattr(facts, "open_meta", lambda settings: meta)
-    monkeypatch.setattr(
-        facts.Settings, "load", classmethod(lambda cls: object())
+    meta.add_quality_flags(
+        [
+            {
+                "record_key": "normalize-source-anomaly:run-1:1",
+                "dataset_id": "fred_series_DGS10",
+                "rule_id": "Q-NORM-SRC-ANOMALY",
+                "severity": "WARNING",
+                "detail": "normalize source anomaly: 1/1 min_units=10",
+                "run_id": "run-1",
+            },
+            {
+                "record_key": "normalize-source-anomaly:run-2:1",
+                "dataset_id": "fred_series_DGS10",
+                "rule_id": "Q-NORM-SRC-ANOMALY",
+                "severity": "WARNING",
+                "detail": "normalize source anomaly: 2/2 min_units=10",
+                "run_id": "run-2",
+            },
+        ]
     )
+    monkeypatch.setattr(facts, "open_meta", lambda settings: meta)
+    monkeypatch.setattr(facts.Settings, "load", classmethod(lambda cls: object()))
 
     anomalies = facts._source_anomalies(date(2026, 11, 9))
     assert len(anomalies) == 1
@@ -104,8 +147,9 @@ def _series(values: list[float]) -> pd.Series:
     return pd.Series(values, index=_WEEKS, dtype=float)
 
 
-def _h41_split(*, walcl: float = 6_748_000.0, wlad: float = 24_000.0,
-               wltlecl: float = 6_742_000.0) -> dict:
+def _h41_split(
+    *, walcl: float = 6_748_000.0, wlad: float = 24_000.0, wltlecl: float = 6_742_000.0
+) -> dict:
     """构造自洽的 H.4.1 周度明细（百万美元；RRP 为十亿美元）。"""
     from chronoforge.report import facts
 
@@ -122,7 +166,7 @@ def _h41_split(*, walcl: float = 6_748_000.0, wlad: float = 24_000.0,
     districts = {f"D{i}WLFOL": _series([0.0, 0.0, 0.0]) for i in range(1, 13)}
     return mod.compute_h41_detail(
         _series([2_895_000.0, 2_928_000.0, 2_956_000.0]),  # WRESBAL 周均
-        _series([815_000.0, 824_000.0, 865_000.0]),        # WTREGEN 周均
+        _series([815_000.0, 824_000.0, 865_000.0]),  # WTREGEN 周均
         _series([6_648_000.0, 6_650_000.0, walcl]),
         _series([2_295_000.0, 2_300_000.0, 2_305_000.0]),
         _series([2_925_000.0, 2_925_000.0, 2_955_000.0]),
@@ -169,9 +213,7 @@ def test_h41_narrative_has_timing_row_and_wlrral_semantics() -> None:
 
 
 def test_h41_narrative_degrades_without_detail() -> None:
-    lines = narrative._h41_split_lines(
-        {"h41_detail": {"error": "H.4.1 明细观测不足两周"}}, -5.0
-    )
+    lines = narrative._h41_split_lines({"h41_detail": {"error": "H.4.1 明细观测不足两周"}}, -5.0)
     assert lines[0].startswith("H.4.1 明细不可用")
 
 
@@ -228,16 +270,25 @@ def test_gap_narrative_keeps_both_categories_and_next_steps() -> None:
     ]
     classify_gaps(gaps, {"YAHOO:DX-Y.NYB:OHLCV:1d"})
     facts = {
-        "freshness_summary": {"core_ok": 7, "core_total": 7, "total": 17,
-                              "ok": 16, "lagged": 1, "missing": 0},
-        "batch_status": {"status": "partial", "finished_at": "2026-11-08T13:14:50Z",
-                         "exit_code": 1},
+        "freshness_summary": {
+            "core_ok": 7,
+            "core_total": 7,
+            "total": 17,
+            "ok": 16,
+            "lagged": 1,
+            "missing": 0,
+        },
+        "batch_status": {
+            "status": "partial",
+            "finished_at": "2026-11-08T13:14:50Z",
+            "exit_code": 1,
+        },
         "gaps": gaps,
     }
     lines = narrative._gap_bullets(facts)
     joined = "\n".join(lines)
     assert "未到发布时点（正常）：1 项。" in joined
-    assert "源侧数据异常或批次问题（需查）：2 项。" in joined
+    assert "源侧数据异常或批次问题（需查）：1 项（另有 1 个非核心数据集自动处理已折叠）。" in joined
     assert joined.count("下一步：") == 3
     assert "YAHOO:DX-Y.NYB:OHLCV:1d" in joined
     assert "等待下一次官方发布" in joined
@@ -577,3 +628,154 @@ def test_gap_bullets_fold_auto_anomalies_after_failure() -> None:
     assert joined.index("采集失败") < joined.index("非核心源侧异常已自动处理")
     assert sum(1 for line in lines if "非核心源侧异常已自动处理" in line) == 1
     assert sum(1 for line in lines if "CCXT:TEST" in line) == 0
+
+
+def test_record_manual_report_result_only_matches_same_et_day(tmp_path) -> None:
+    from chronoforge.report import pipeline
+
+    state = tmp_path / "daily_update.json"
+    state.write_text(
+        json.dumps({"finished_at": "2026-12-24T13:00:00Z", "status": "ok"}),
+        encoding="utf-8",
+    )
+    assert pipeline.record_manual_report_result(date(2026, 12, 23), 0, state) is False
+    assert "report" not in json.loads(state.read_text(encoding="utf-8"))
+
+    assert pipeline.record_manual_report_result(date(2026, 12, 24), 2, state) is True
+    saved = json.loads(state.read_text(encoding="utf-8"))
+    assert saved["status"] == "ok"
+    assert saved["report"] == {"exit_code": 2, "status": "degraded"}
+
+
+def test_chg_normalizes_negative_zero() -> None:
+    assert narrative._chg(-0.0) == "+0.0 B"
+    from chronoforge.report.render import _chg as render_chg
+
+    assert render_chg(-0.0) == "+0.0"
+
+
+def test_pool_bullets_fix_tga_sign_and_rrp_wording() -> None:
+    facts = {
+        "metrics": {
+            "three_pool": {
+                "levels": {"reserve": 2.996, "tga": 0.85, "onrrp": 0.01},
+                "chg_1w": {"reserve": 1.0, "tga": -2.0, "onrrp": 0.2},
+                "chg_4w": {"reserve": 10.0, "tga": -66.9, "onrrp": 9.5},
+                "latest_date": "2026-12-16",
+            },
+            "tga": {"daily_asof": "2026-12-22"},
+        },
+        "charts": {
+            "three_pool": {"onrrp_zero": True},
+            "tga_daily": {"v": [905.8]},
+        },
+    }
+    lines = narrative._pool_bullets(facts)
+    joined = "\n".join(lines)
+    assert "+55.8 B" in joined
+    assert "-55.8 B" not in joined
+    assert "小幅回落" not in joined
+    assert "小幅回升" in joined
+    assert "零值平台" in joined
+    assert any("4 周变化" in line and "2026-12-16" in line for line in lines)
+
+
+def test_regime_components_include_asof_and_no_negative_zero() -> None:
+    from chronoforge.report.render import _regime_components_text
+
+    components = {
+        "reserve": {"level_t": 2.996, "zone": "紧张区", "chg4w_b": -10.0},
+        "rrp_chg4w_b": -0.0,
+        "tga_chg4w_b": -52.6,
+        "spread_bp": 2.0,
+        "srf_max30d_b": 0.0,
+        "vix": 15.0,
+        "asof": {"rrp": "2026-12-22", "tga": "2026-12-22"},
+    }
+    text = _regime_components_text({"components": components})
+    assert "-0.0B" not in text
+    assert "+0.0B" in text
+    assert "2026-12-22" in text
+
+
+def test_model_output_warns_when_reserve_forecast_target_is_stale() -> None:
+    stale_facts = {
+        "report_date": "2026-12-24",
+        "metrics": {
+            "reserve_forecast": {
+                "run_date": "2026-11-04",
+                "h1": {
+                    "target_date": "2026-11-11",
+                    "predicted_t": 2.902,
+                    "lower_t": 2.8,
+                    "upper_t": 3.0,
+                },
+            }
+        },
+    }
+    text = narrative._model_output_text(stale_facts)
+    assert "已过期" in text
+    assert "2026-11-11" in text
+
+    fresh_facts = {
+        "report_date": "2026-12-24",
+        "metrics": {
+            "reserve_forecast": {
+                "run_date": "2026-12-22",
+                "h1": {
+                    "target_date": "2026-12-31",
+                    "predicted_t": 2.95,
+                    "lower_t": 2.8,
+                    "upper_t": 3.1,
+                },
+            }
+        },
+    }
+    assert "已过期" not in narrative._model_output_text(fresh_facts)
+
+
+def test_event_config_stale_note() -> None:
+    assert narrative._event_config_stale_note("2026-11-08", "2026-12-24") != ""
+    assert "46 天" in narrative._event_config_stale_note("2026-11-08", "2026-12-24")
+    assert narrative._event_config_stale_note("2026-12-20", "2026-12-24") == ""
+
+
+def test_disabled_dataset_failure_is_info_and_not_flagged_as_action() -> None:
+    from chronoforge.report.freshness import classify_gaps
+    from chronoforge.report.render import _attention_md_lines, _gap_html
+
+    disabled = _arkb_failure_gap()
+    disabled["enabled"] = False
+    anomalies = _ccxt_anomaly_gaps(17)
+    batch_gap: dict[str, object] = {
+        "kind": "batch_status",
+        "status": "ok_with_warnings",
+        "finished_at": "2026-12-24T13:00:00Z",
+        "exit_code": 0,
+    }
+    gaps = [disabled, batch_gap, *anomalies]
+    classify_gaps(gaps, {str(g["dataset_id"]) for g in anomalies})
+    assert disabled["category"] == "info"
+    assert "已停用" in str(disabled["category_label"])
+
+    facts = {
+        "freshness_summary": {
+            "core_ok": 7, "core_total": 7, "total": 17,
+            "ok": 17, "lagged": 0, "missing": 0,
+        },
+        "batch_status": batch_gap,
+        "gaps": gaps,
+    }
+    joined = "\n".join(narrative._gap_bullets(facts))
+    assert "已停用（无需处理）：1 项。" in joined
+    assert "需查" in joined
+    assert "（需查）：1 项" in joined
+    assert "18 项" not in joined and "19 项" not in joined
+
+    attention = "\n".join(_attention_md_lines(facts))
+    assert "需你处理" not in attention
+    assert "已停用" in attention and "无需处理" in attention
+
+    html = _gap_html(facts)
+    assert "已停用数据集 1 项" in html
+    assert "需要你处理" not in html

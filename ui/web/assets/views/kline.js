@@ -65,6 +65,8 @@ export async function render(root, params = {}) {
     h("div", { class: "hd" }, [
       h("h1", { text: "kline · 形态浏览器" }), info,
       h("span", { class: "sp" }),
+      h("button", { class: "rf", text: "前一个", title: "前一个数据集", onclick: () => stepDataset(-1) }),
+      h("button", { class: "rf", text: "后一个", title: "后一个数据集", onclick: () => stepDataset(1) }),
       h("button", { class: "rf", text: "refresh ⟳", onclick: () => rerender(root) }),
     ]),
     h("div", { class: "box", style: "display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px" }, [
@@ -366,6 +368,14 @@ export async function render(root, params = {}) {
   }
 
   // ── 事件 ──
+  // 顶部 前一个/后一个：按当前下拉顺序循环切换数据集（等效手动选择，触发同一 loadAll）
+  function stepDataset(delta) {
+    const n = selDataset.options.length;
+    if (!n) return; // 空 run 无可切换数据集
+    selDataset.selectedIndex = (selDataset.selectedIndex + delta + n) % n;
+    loadAll().catch((e) => resetPane(String(e)));
+  }
+
   selRun.addEventListener("change", () => loadDatasets().catch((e) => resetPane(String(e))));
   selDataset.addEventListener("change", () => loadAll().catch((e) => resetPane(String(e))));
   selLimit.addEventListener("change", () => loadAll().catch((e) => resetPane(String(e))));

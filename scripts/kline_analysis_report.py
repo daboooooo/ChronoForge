@@ -643,8 +643,10 @@ def _indicators_snapshot(result: Any) -> dict[str, Any]:
 
 
 def _structure_snapshot(result: Any) -> dict[str, Any]:
-    points = result.reversal_points[-6:]
-    segments = result.segments[-3:]
+    # 需求变更 2026-12-12：reversal_points/segments 全保留（原 [-6:]/[-3:] 截断，
+    # 浏览器 segment 只画最后两个极点）；与 envelopes 同口径，UI 按显示窗口过滤。
+    points = result.reversal_points
+    segments = result.segments
     envelopes = list(result.envelopes)  # 需求变更：全保留，UI 按显示窗口过滤
 
     return {
@@ -1154,8 +1156,9 @@ def render_markdown(
         "ReplayEngine 回放" if args.replay else "末反转点确认延迟（保守估计）"
     )
 
+    data_cutoff_label = totals["last_bar"] or "—"
     lines: list[str] = [
-        f"# K线技术指标与形态分析报告 · {run_id}",
+        f"# K线技术指标与形态分析报告 · 数据截至 {data_cutoff_label}",
         "",
         f"> 生成时间：{_iso(generated_at)}  ",
         "> 数据源：本地 ChronoForge canonical OHLCV（只读）  ",
@@ -1499,13 +1502,17 @@ def render_markdown(
             [
                 "## 跳过与异常",
                 "",
-                "> 跳过多为历史长度不足；EMA169 / Vegas 1x 需要至少 169 根 K 线，"
-                "可用 `--min-bars` 降低门槛。",
+                "> 跳过多为历史长度不足；EMA169 / Vegas 1x 需至少 169 根，"
+                "但报告默认门槛为 `--min-bars` 200（低于门槛整组跳过）。",
                 "",
             ]
         )
         rows: list[list[Any]] = []
-        for outcome in skipped:
+        issue_limit = 30
+        skipped_show = skipped[:issue_limit]
+        remaining = max(issue_limit - len(skipped_show), 0)
+        errors_show = errors[:remaining]
+        for outcome in skipped_show:
             rows.append(
                 [
                     outcome.record.dataset_id,
@@ -1514,7 +1521,7 @@ def render_markdown(
                     outcome.reason,
                 ]
             )
-        for outcome in errors:
+        for outcome in errors_show:
             reason = outcome.reason
             if not reason and outcome.traceback_text:
                 reason = outcome.traceback_text.splitlines()[-1]
@@ -1527,6 +1534,11 @@ def render_markdown(
                 ]
             )
         lines.append(_md_table(["数据集", "标的", "状态", "原因"], rows))
+        if len(skipped) + len(errors) > len(rows):
+            lines.append(
+                f"\n> 仅展示前 {issue_limit} 项；共跳过 {len(skipped)}、异常 {len(errors)}"
+                "（完整明细见 manifest.json）。"
+            )
         lines.append("")
 
     return "\n".join(lines).rstrip() + "\n"
@@ -2303,14 +2315,18 @@ def render_html(
 
     # 跳过/异常
     issue_rows = []
-    for outcome in skipped:
+    issue_limit = 30
+    skipped_show = skipped[:issue_limit]
+    remaining = max(issue_limit - len(skipped_show), 0)
+    errors_show = errors[:remaining]
+    for outcome in skipped_show:
         issue_rows.append(
             "<tr>"
             f"<td>{_esc(outcome.record.dataset_id)}</td><td>{_esc(outcome.record.symbol)}</td>"
             '<td><span class="badge warn">skipped</span></td>'
             f"<td>{_esc(outcome.reason)}</td></tr>"
         )
-    for outcome in errors:
+    for outcome in errors_show:
         reason = outcome.reason or (
             outcome.traceback_text.splitlines()[-1] if outcome.traceback_text else "unknown"
         )
@@ -2320,10 +2336,16 @@ def render_html(
             '<td><span class="badge short">error</span></td>'
             f"<td>{_esc(reason)}</td></tr>"
         )
+    issue_note = ""
+    if len(skipped) + len(errors) > len(issue_rows):
+        issue_note = (
+            f"<p>仅展示前 {issue_limit} 项；共跳过 {len(skipped)}、"
+            f"异常 {len(errors)}（完整明细见 manifest.json）。</p>"
+        )
     issues_html = (
         '<div class="table-wrap"><table><thead><tr>'
         "<th>数据集</th><th>标的</th><th>状态</th><th>原因</th>"
-        f"</tr></thead><tbody>{''.join(issue_rows)}</tbody></table></div>"
+        f"</tr></thead><tbody>{''.join(issue_rows)}</tbody></table></div>{issue_note}"
         if issue_rows
         else '<div class="empty">无跳过或异常。</div>'
     )
@@ -2337,7 +2359,7 @@ def render_html(
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>K线技术指标与形态分析报告 · {_esc(run_id)}</title>
+<title>K线技术指标与形态分析报告 · 数据截至 {_esc(totals["last_bar"] or "—")}</title>
 <style>{_HTML_STYLE}</style>
 </head>
 <body>
@@ -2358,7 +2380,8 @@ def render_html(
   {_regime_banner_html(regime_ctx)}
 
   <section class="panel">
-    <h2>当前信号 <span class="hint">需关注执行（确认期内 / 有效期内）· 同类历史=同形态+方向跨标的池化，触发后 5/10/20/60 根胜率·均值</span></h2>
+    <h2>当前信号 <span class="hint">需关注执行（确认期内 / 有效期内）·
+    同类历史=同形态+方向跨标的池化，触发后 5/10/20/60 根胜率·均值</span></h2>
     {current_signal_table}
     <h2>历史信号 <span class="hint">用于效果评估（已到期）</span></h2>
     {historical_signal_table}

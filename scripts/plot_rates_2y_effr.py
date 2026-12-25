@@ -36,6 +36,7 @@ import argparse
 import contextlib
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import matplotlib
 
@@ -156,14 +157,29 @@ def day_type_flags(index: pd.DatetimeIndex) -> pd.DataFrame:
     return pd.DataFrame({"daytype": daytype}, index=index)
 
 
-def build_frame(start: datetime | None) -> pd.DataFrame:
-    """对齐利率、资金面辅助序列与标普500；利率交易日定基准，股指按日前值填充。"""
-    settings = Settings.load()
-    meta = open_meta(settings)  # 读命令：不做启动修复
+def build_frame(
+    start: datetime | None,
+    *,
+    settings: Any = None,
+    meta: Any = None,
+    service: Any = None,
+    con: Any = None,
+) -> pd.DataFrame:
+    """对齐利率、资金面辅助序列与标普500；利率交易日定基准，股指按日前值填充。
+
+    settings/meta/service/con 注入（L3 报告链同进程）时复用不关闭；
+    缺省自开自关。
+    """
+    owned_meta = meta is None
+    if owned_meta:
+        settings = settings or Settings.load()
+        meta = open_meta(settings)  # 读命令：不做启动修复
     with contextlib.ExitStack() as stack:
-        stack.callback(meta.close)
-        service, con = open_query_service(settings, meta)
-        stack.callback(con.close)
+        if owned_meta:
+            stack.callback(meta.close)
+        if service is None:
+            service, con = open_query_service(settings, meta)
+            stack.callback(con.close)
         dgs2 = load_series(service, DATASET_2Y, "DGS2", start).rename("dgs2")
         effr = load_series(service, DATASET_EFFR, "EFFR", start).rename("effr")
         sofr = load_series(service, DATASET_SOFR, "SOFR", start).rename("sofr")
@@ -668,14 +684,24 @@ def parse_args() -> argparse.Namespace:
     return p.parse_args()
 
 
-def main() -> None:
-    args = parse_args()
-    if args.start:
-        start = datetime.fromisoformat(args.start)
-    else:
-        start = datetime.now() - timedelta(days=int(args.years * 365))
+def run(
+    *,
+    start: datetime | None = None,
+    years: float = 3.0,
+    output: str | None = None,
+    show: bool = False,
+    settings: Any = None,
+    meta: Any = None,
+    service: Any = None,
+    con: Any = None,
+) -> Path:
+    """执行绘图与分析（L3：报告链同进程调用，共享连接/缓存）。"""
+    if start is None:
+        start = datetime.now() - timedelta(days=int(years * 365))
 
-    frame = build_frame(start)
+    frame = build_frame(
+        start, settings=settings, meta=meta, service=service, con=con
+    )
     if len(frame) < MOM_WINDOW + 5:
         raise SystemExit(f"有效数据仅 {len(frame)} 行，不足以分析")
 
@@ -687,18 +713,31 @@ def main() -> None:
     eq = equity_link(frame)
     regime = funding_regime(frame)
 
-    if args.output is None:
-        output = OUTPUT_DIR / "rate_2y_effr.png"
-    else:
-        output = Path(args.output)
-    output.parent.mkdir(parents=True, exist_ok=True)
+    out = OUTPUT_DIR / "rate_2y_effr.png" if output is None else Path(output)
+    out.parent.mkdir(parents=True, exist_ok=True)
 
-    plot(frame, moves, probs, regime, output)
-    report(frame, lead, hist, probs, link, eq, regime, output)
+    plot(frame, moves, probs, regime, out)
+    report(frame, lead, hist, probs, link, eq, regime, out)
 
-    if args.show:
+    if show:
         import os
-        os.system(f'open "{output}"')
+        os.system(f'open "{out}"')
+    return out
+
+
+def main() -> None:
+    args = parse_args()
+    start = (
+        datetime.fromisoformat(args.start)
+        if args.start
+        else None
+    )
+    run(
+        start=start,
+        years=args.years,
+        output=args.output,
+        show=args.show,
+    )
 
 
 if __name__ == "__main__":

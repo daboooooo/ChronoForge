@@ -57,15 +57,29 @@ def _pattern(i: int, n_bars: int) -> SimpleNamespace:
     )
 
 
+def _reversal_point(i: int, n_bars: int) -> SimpleNamespace:
+    idx = min(20 + i * 30, n_bars - 1)
+    return SimpleNamespace(
+        index=idx,
+        # 生产 ReversalPoint.timestamp 为 UNIX 秒（_epoch_iso 入参口径）
+        timestamp=(datetime(2026, 1, 1, tzinfo=UTC) - timedelta(days=n_bars - idx)).timestamp(),
+        pole=100.0 + i,
+        body=99.0 + i,
+        pole_type=SimpleNamespace(value="high" if i % 2 == 0 else "low"),
+        status=SimpleNamespace(value="confirmed"),
+    )
+
+
 def _channel(n: int) -> SimpleNamespace:
     vals = np.linspace(40000.0, 60000.0, n)
     return SimpleNamespace(upper=vals + 500, lower=vals - 500, middle=vals,
                            width=np.full(n, np.nan), state=[])
 
 
-def _result(n_bars: int = 600, n_patterns: int = 150,
-            with_vegas_multi: bool = False, n_envelopes: int = 0) -> SimpleNamespace:
-    """在 Task 3 版本基础上扩展：vegas_multi 替身与 envelopes 数量（默认行为不变）。"""
+def _result(n_bars: int = 600, n_patterns: int = 150, with_vegas_multi: bool = False,
+            n_envelopes: int = 0, n_points: int = 0) -> SimpleNamespace:
+    """在 Task 3 版本基础上扩展：vegas_multi 替身、envelopes/reversal_points 数量
+    （默认行为不变）。segments 由相邻反转点连线派生，同生产 SegmentBuilder 口径。"""
     base = datetime(2026, 1, 1, tzinfo=UTC)
     bars = _FakeBars(
         # UTC-aware，同生产 loader 口径（naive 会在 stale_days 计算处 TypeError）
@@ -93,6 +107,17 @@ def _result(n_bars: int = 600, n_patterns: int = 150,
         )
         for i in range(n_envelopes)
     ]
+    points = [_reversal_point(i, n_bars) for i in range(n_points)]
+    segments = [
+        SimpleNamespace(
+            start_point=points[i], end_point=points[i + 1],
+            direction="rising" if points[i + 1].pole > points[i].pole else "falling",
+            k=(points[i + 1].pole - points[i].pole) / (points[i + 1].index - points[i].index),
+            b=points[i].pole, volatility=0.1,
+            index_span=points[i + 1].index - points[i].index, average_volume=1000.0,
+        )
+        for i in range(len(points) - 1)
+    ]
     ind = SimpleNamespace(
         ema_144=np.full(n_bars, np.nan),
         ema_169=np.full(n_bars, np.nan),
@@ -106,8 +131,8 @@ def _result(n_bars: int = 600, n_patterns: int = 150,
         indicators=ind,
         patterns=[_pattern(i, n_bars) for i in range(n_patterns)],
         signals=[],
-        reversal_points=[],
-        segments=[],
+        reversal_points=points,
+        segments=segments,
         envelopes=envelopes,
     )
 
@@ -182,3 +207,24 @@ def test_series_includes_vegas_multi_and_all_envelopes() -> None:
         assert key in s, key
         assert any(v is not None for v in s[key]), key
     assert len(payload["structure"]["envelopes"]) == 3
+
+
+def test_structure_keeps_all_reversal_points_and_segments() -> None:
+    """需求变更 2026-12-12：reversal_points/segments 全保留，UI 按显示窗口过滤
+    （原 [-6:]/[-3:] 截断，浏览器上 segment 只画最后两个极点间的线段）。"""
+    result = _result(n_points=8)
+    payload, _, _, _ = kr._build_payload(
+        record=_RECORD,
+        entity="CCXT-BINANCE:BTCUSDT:SPOT",
+        result=result,
+        args=_args(cap=300),
+        run_id="run_test",
+        generated_at=datetime(2026, 12, 11, tzinfo=UTC),
+        first_seen_map={},
+        first_seen_source="confirmation_delay",
+    )
+    st = payload["structure"]
+    assert len(st["reversal_points"]) == 8  # 修复前：[-6:] 只剩 6
+    assert len(st["segments"]) == 7  # 修复前：[-3:] 只剩 3
+    assert st["last_pole_type"] in ("high", "low")
+    assert st["last_segment_direction"] in ("rising", "falling")

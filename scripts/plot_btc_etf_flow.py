@@ -26,6 +26,7 @@ import argparse
 import contextlib
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import matplotlib
 
@@ -76,7 +77,8 @@ def load_btc(data_dir: Path, start: datetime | None) -> pd.Series:
     try:
         df = con.execute(
             f"SELECT event_time, close FROM read_parquet('{pattern}', "
-            "hive_partitioning=1) WHERE event_time >= ? ORDER BY event_time",
+            "hive_partitioning=1) WHERE interval = '1d' AND event_time >= ? "
+            "ORDER BY event_time",
             [start],
         ).pl()
     finally:
@@ -86,6 +88,7 @@ def load_btc(data_dir: Path, start: datetime | None) -> pd.Series:
     pdf = df.to_pandas()
     s = pdf.set_index(pd.to_datetime(pdf["event_time"]))["close"].sort_index()
     s.index = s.index.normalize()
+    s = s[~s.index.duplicated(keep="last")]
     return s.astype(float)
 
 
@@ -128,14 +131,29 @@ def load_effr(service: object, start: datetime | None) -> pd.Series:
     return s.astype(float)
 
 
-def build_frame(start: datetime | None) -> pd.DataFrame:
-    """对齐三条序列：BTC 与 ETF 流按日对齐。"""
-    settings = Settings.load()
-    meta = open_meta(settings)
+def build_frame(
+    start: datetime | None,
+    *,
+    settings: Any = None,
+    meta: Any = None,
+    service: Any = None,
+    con: Any = None,
+) -> pd.DataFrame:
+    """对齐三条序列：BTC 与 ETF 流按日对齐。
+
+    settings/meta/service/con 注入（L3 报告链同进程）时复用不关闭；
+    缺省自开自关。
+    """
+    owned_meta = meta is None
+    if owned_meta:
+        settings = settings or Settings.load()
+        meta = open_meta(settings)
     with contextlib.ExitStack() as stack:
-        stack.callback(meta.close)
-        service, con = open_query_service(settings, meta)
-        stack.callback(con.close)
+        if owned_meta:
+            stack.callback(meta.close)
+        if service is None:
+            service, con = open_query_service(settings, meta)
+            stack.callback(con.close)
 
         btc = load_btc(settings.data_dir, start).rename("btc")
         etf_flow = load_etf_flow(service, start).rename("etf_flow")
@@ -396,32 +414,51 @@ def parse_args() -> argparse.Namespace:
     return p.parse_args()
 
 
-def main() -> None:
-    args = parse_args()
-    if args.start:
-        start = datetime.fromisoformat(args.start)
-    else:
-        start = datetime.now() - timedelta(days=int(args.years * 365))
+def run(
+    *,
+    start: datetime | None = None,
+    years: float = 2.0,
+    output: str | None = None,
+    show: bool = False,
+    settings: Any = None,
+    meta: Any = None,
+    service: Any = None,
+    con: Any = None,
+) -> Path:
+    """执行绘图与统计（L3：报告链同进程调用，共享连接/缓存）。"""
+    if start is None:
+        start = datetime.now() - timedelta(days=int(years * 365))
 
-    frame = build_frame(start)
+    frame = build_frame(
+        start, settings=settings, meta=meta, service=service, con=con
+    )
     if len(frame) < 10:
         raise SystemExit(f"有效数据仅 {len(frame)} 行，不足以分析")
 
     stats = flow_stats(frame["etf_flow"])
     corr = correlation_analysis(frame)
 
-    if args.output is None:
-        output = OUTPUT_DIR / "btc_etf_flow.png"
-    else:
-        output = Path(args.output)
-    output.parent.mkdir(parents=True, exist_ok=True)
+    out = OUTPUT_DIR / "btc_etf_flow.png" if output is None else Path(output)
+    out.parent.mkdir(parents=True, exist_ok=True)
 
-    plot(frame, stats, corr, output)
-    report(frame, stats, corr, output)
+    plot(frame, stats, corr, out)
+    report(frame, stats, corr, out)
 
-    if args.show:
+    if show:
         import os
-        os.system(f'open "{output}"')
+        os.system(f'open "{out}"')
+    return out
+
+
+def main() -> None:
+    args = parse_args()
+    start = datetime.fromisoformat(args.start) if args.start else None
+    run(
+        start=start,
+        years=args.years,
+        output=args.output,
+        show=args.show,
+    )
 
 
 if __name__ == "__main__":

@@ -7,9 +7,10 @@ import os
 import shutil
 import uuid
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import structlog
 
@@ -25,12 +26,13 @@ from chronoforge.report.render import (
     render_json,
     render_markdown,
 )
-from chronoforge.report.session import us_report_date, weekday_cn
+from chronoforge.report.session import shift_trading_days, us_report_date, weekday_cn
 
 logger = structlog.get_logger()
 
 DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "reports" / "daily_liquidity"
 ECHARTS_SOURCE = PROJECT_ROOT / "visualization" / "vendor" / "echarts.min.js"
+BATCH_STATUS_PATH = PROJECT_ROOT / "var" / "run" / "daily_update.json"
 
 # 产物保留：默认保留 180 天（约 6 个月）的三件套；index.html 始终保留。
 REPORT_RETENTION_DAYS = 180
@@ -46,17 +48,53 @@ class ReportResult:
     message: str = ""
 
 
+def record_manual_report_result(
+    report_day: date, exit_code: int, status_path: Path | None = None
+) -> bool:
+    """手动生成日报后回写同时点批次状态里的 report 结果。
+
+    只在默认输出目录场景由入口脚本调用；用 finished_at 的美东日期与
+    report_day 对齐，避免把历史补跑结果写成当前批次状态。
+    """
+    path = status_path or BATCH_STATUS_PATH
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    finished = data.get("finished_at")
+    if not isinstance(finished, str):
+        return False
+    try:
+        finished_dt = datetime.strptime(
+            finished, "%Y-%m-%dT%H:%M:%SZ"
+        ).replace(tzinfo=UTC)
+    except ValueError:
+        return False
+    if finished_dt.astimezone(ZoneInfo("America/New_York")).date() != report_day:
+        return False
+    status = {0: "generated_or_skipped", 2: "degraded", 3: "failed"}.get(
+        exit_code, "unknown"
+    )
+    data["report"] = {"exit_code": exit_code, "status": status}
+    tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}")
+    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, path)
+    return True
+
+
 def _degraded_facts(report_day: date, exc: Exception) -> dict[str, Any]:
     """数据链路整体不可用时的最小 facts：所有指标显式缺失，仍产出报告。"""
     rows = build_freshness({}, report_day)
     gaps = build_gaps(rows)
-    gaps.append({
-        "kind": "data_build_error",
-        "label": "数据装配失败",
-        "expected_asof": report_day.isoformat(),
-        "actual_asof": None,
-        "detail": f"{type(exc).__name__}: {exc}",
-    })
+    gaps.append(
+        {
+            "kind": "data_build_error",
+            "label": "数据装配失败",
+            "expected_asof": report_day.isoformat(),
+            "actual_asof": None,
+            "detail": f"{type(exc).__name__}: {exc}",
+        }
+    )
     return {
         "schema_version": "1.0",
         "report_date": report_day.isoformat(),
@@ -83,21 +121,44 @@ def _degraded_facts(report_day: date, exc: Exception) -> dict[str, Any]:
             "missing": len(rows),
         },
         "metrics": compute_metrics({}),
-        "rules": {"window_years": 2, "asof": None, "rows": [], "transitions": [],
-                  "stats": {}, "deleted": []},
+        "rules": {
+            "window_years": 2,
+            "asof": None,
+            "rows": [],
+            "transitions": [],
+            "stats": {},
+            "deleted": [],
+        },
         "previous": None,
         "gaps": gaps,
         "charts": {
-            "reserve": {"t": [], "v": [], "thresholds": [3.0, 3.2],
-                        "bands": {}, "turning": None},
-            "three_pool": {"t": [], "reserve": [], "tga": [], "onrrp": [],
-                           "onrrp_zero": False, "zero_since": None},
+            "reserve": {"t": [], "v": [], "thresholds": [3.0, 3.2], "bands": {}, "turning": None},
+            "three_pool": {
+                "t": [],
+                "reserve": [],
+                "tga": [],
+                "onrrp": [],
+                "onrrp_zero": False,
+                "zero_since": None,
+            },
             "decomp": {"t": [], "series": {}, "onrrp_zero": False},
-            "funding": {"t": [], "spread": [], "srf_t": [], "srf": [],
-                        "thresholds": {}, "coincident": [], "stats": {}},
-            "tga_daily": {"t": [], "v": [], "tax_dates": [],
-                          "next_tax": None, "tax_effect": {},
-                          "forecast_origin": None},
+            "funding": {
+                "t": [],
+                "spread": [],
+                "srf_t": [],
+                "srf": [],
+                "thresholds": {},
+                "coincident": [],
+                "stats": {},
+            },
+            "tga_daily": {
+                "t": [],
+                "v": [],
+                "tax_dates": [],
+                "next_tax": None,
+                "tax_effect": {},
+                "forecast_origin": None,
+            },
             "tga_forecast": {"run_date": None, "scenarios": {}},
             "reserve_forecast": [],
         },
@@ -186,16 +247,18 @@ def _index_entries(out_dir: Path) -> list[dict[str, Any]]:
         metrics = data.get("metrics") or {}
         reserve = metrics.get("reserve") or {}
         summary = data.get("freshness_summary") or {}
-        entries.append({
-            "date": str(day),
-            "status": str(data.get("status") or "unknown"),
-            "generated_at": data.get("generated_at"),
-            "reserve_t": reserve.get("level_t"),
-            "reserve_chg_4w_b": reserve.get("chg_4w_b"),
-            "core_ok": summary.get("core_ok"),
-            "core_total": summary.get("core_total"),
-            "gaps": len(data.get("gaps") or []),
-        })
+        entries.append(
+            {
+                "date": str(day),
+                "status": str(data.get("status") or "unknown"),
+                "generated_at": data.get("generated_at"),
+                "reserve_t": reserve.get("level_t"),
+                "reserve_chg_4w_b": reserve.get("chg_4w_b"),
+                "core_ok": summary.get("core_ok"),
+                "core_total": summary.get("core_total"),
+                "gaps": len(data.get("gaps") or []),
+            }
+        )
     entries.sort(key=lambda item: item["date"], reverse=True)
     return entries
 
@@ -214,9 +277,7 @@ def _health_reasons(facts: dict[str, Any], report_day: date) -> list[str]:
         if status == "missing":
             reasons.append(f"核心序列 {row.get('series')} 缺失")
         elif status == "lagged" and int(row.get("lag_days") or 0) > 2:
-            reasons.append(
-                f"核心序列 {row.get('series')} 滞后 {row.get('lag_days')} 天"
-            )
+            reasons.append(f"核心序列 {row.get('series')} 滞后 {row.get('lag_days')} 天")
     batch = facts.get("batch_status") or {}
     batch_status = str(batch.get("status") or "missing")
     # ok_with_warnings（仅 PARTIAL 告警）属成功态，不触发降级
@@ -231,9 +292,56 @@ def _health_reasons(facts: dict[str, Any], report_day: date) -> list[str]:
 def run_report(
     report_day: date | None = None,
     output_dir: Path | None = None,
+    *,
+    service: Any = None,
+    con: Any = None,
+    meta: Any = None,
 ) -> ReportResult:
-    """生成单日日报。非交易日返回 skipped（不写任何文件）。"""
-    day = report_day or us_report_date()
+    """生成单日日报。
+
+    默认报告日 = 美东当日；当日为非交易日时自动回补上一交易日的缺失日报
+    （该日报已存在则返回 skipped——报告中心已最新，无需生成），避免静默
+    跳过造成「报告没生成」的误会。显式传入 ``report_day`` 不做回补，
+    保持历史回补/重跑的确定性。
+
+    L3 同进程注入：service/con/meta 齐备时穿透 build_facts → export_data，
+    复用报告链（scripts/run_report_chain.py）已打开的连接与缓存。
+    """
+    out_dir = Path(output_dir) if output_dir else DEFAULT_OUTPUT_DIR
+    if not out_dir.is_absolute():
+        out_dir = PROJECT_ROOT / out_dir
+
+    backfilled = False
+    if report_day is None:
+        today = us_report_date()
+        if not is_trading_day(today):
+            candidate = shift_trading_days(today, -1)
+            if (out_dir / f"{candidate.isoformat()}.html").is_file():
+                logger.info(
+                    "report.skipped_up_to_date",
+                    today=today.isoformat(),
+                    report_date=candidate.isoformat(),
+                )
+                return ReportResult(
+                    status="skipped",
+                    report_date=candidate,
+                    message=(
+                        f"今日 {today.isoformat()}（{weekday_cn(today)}）非美股交易日；"
+                        f"上一交易日 {candidate.isoformat()} 日报已存在，无需生成"
+                    ),
+                )
+            logger.info(
+                "report.backfill_last_trading_day",
+                today=today.isoformat(),
+                report_date=candidate.isoformat(),
+            )
+            day = candidate
+            backfilled = True
+        else:
+            day = today
+    else:
+        day = report_day
+
     if not is_trading_day(day):
         logger.info(
             "report.skipped_non_trading_day",
@@ -246,19 +354,14 @@ def run_report(
             message=f"{day.isoformat()}（{weekday_cn(day)}）不是美股交易日，未生成日报",
         )
 
-    out_dir = Path(output_dir) if output_dir else DEFAULT_OUTPUT_DIR
-    if not out_dir.is_absolute():
-        out_dir = PROJECT_ROOT / out_dir
     out_dir.mkdir(parents=True, exist_ok=True)
     _ensure_assets(out_dir)
 
     status = "generated"
     try:
-        facts = build_facts(day, out_dir)
+        facts = build_facts(day, out_dir, service=service, con=con, meta=meta)
     except Exception as exc:  # 数据链路失败仍需产出报告（显式缺口）
-        logger.error(
-            "report.data_build_failed", report_date=day.isoformat(), exc_info=True
-        )
+        logger.error("report.data_build_failed", report_date=day.isoformat(), exc_info=True)
         facts = _degraded_facts(day, exc)
         status = "degraded"
     else:
@@ -280,19 +383,19 @@ def run_report(
     audit["status"] = status
 
     try:
-        _write_set({
-            html_path: render_html(facts, narrative, day),
-            md_path: render_markdown(facts, narrative, day),
-            json_path: dump_json(audit),
-        })
+        _write_set(
+            {
+                html_path: render_html(facts, narrative, day),
+                md_path: render_markdown(facts, narrative, day),
+                json_path: dump_json(audit),
+            }
+        )
         _write_atomic(
             out_dir / "index.html",
             render_index(_index_entries(out_dir), day),
         )
     except Exception:
-        logger.error(
-            "report.write_failed", report_date=day.isoformat(), exc_info=True
-        )
+        logger.error("report.write_failed", report_date=day.isoformat(), exc_info=True)
         raise
 
     removed = _prune_reports(out_dir, day)
@@ -306,11 +409,14 @@ def run_report(
         html=str(html_path),
         gaps=len(facts.get("gaps", [])),
     )
+    message = f"已生成 {day.isoformat()} 日报（{status}）"
+    if backfilled:
+        message += "，非交易日自动回补"
     return ReportResult(
         status=status,
         report_date=day,
         html_path=html_path,
         markdown_path=md_path,
         json_path=json_path,
-        message=f"已生成 {day.isoformat()} 日报（{status}）",
+        message=message,
     )

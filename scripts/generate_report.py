@@ -11,9 +11,10 @@
 
 from __future__ import annotations
 
+import argparse
+import html
 import importlib.util
 import inspect
-import html
 import re
 import sys
 import urllib.parse
@@ -22,7 +23,9 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
-from zoneinfo import ZoneInfo
+
+from chronoforge.quality.calendar import is_trading_day
+from chronoforge.report.session import shift_trading_days, us_report_date
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT_PATHS: dict[str, Path] = {
@@ -37,11 +40,17 @@ SCRIPT_PATHS: dict[str, Path] = {
 # 批次且耗时数分钟，放最后）。
 CHAIN_REPORTS: list[str] = ["liquidity", "kline", "fdam", "fdam_card"]
 
-_ET = ZoneInfo("America/New_York")
-
 
 def _default_us_date() -> str:
-    return datetime.now(_ET).date().isoformat()
+    """默认报告日：美东当日；非交易日回补上一交易日。
+
+    口径与 pipeline.run_report 的默认解析一致—— weekend/节假日运行时，
+    产物路径推断（report_artifacts）指向回补日期，与实际生成行为保持统一。
+    """
+    day = us_report_date()
+    if not is_trading_day(day):
+        day = shift_trading_days(day, -1)
+    return day.isoformat()
 
 
 def _validate_date(raw: str) -> str | None:
@@ -127,7 +136,8 @@ def run_report(report: str, argv: list[str]) -> int:
     func = load_report_module(SCRIPT_PATHS[report]).main
     try:
         required = [
-            p for p in inspect.signature(func).parameters.values()
+            p
+            for p in inspect.signature(func).parameters.values()
             if p.default is inspect.Parameter.empty
         ]
     except (TypeError, ValueError):
@@ -167,9 +177,7 @@ def report_artifacts(report: str, answers: dict[str, object]) -> list[Path]:
         base = ROOT / "reports" / "kline_analysis"
         if not base.is_dir():
             return []
-        reports = sorted(
-            base.glob("*/report.html"), key=lambda p: p.stat().st_mtime
-        )
+        reports = sorted(base.glob("*/report.html"), key=lambda p: p.stat().st_mtime)
         return reports[-1:]
     if report == "fdam":
         return [ROOT / "reports" / "fdam" / "FDAM 美联储双目标政策关注度模型.html"]
@@ -177,9 +185,7 @@ def report_artifacts(report: str, answers: dict[str, object]) -> list[Path]:
         base = ROOT / "reports" / "fdam"
         if not base.is_dir():
             return []
-        cards = sorted(
-            base.glob("fdam_card_*.html"), key=lambda p: p.stat().st_mtime
-        )
+        cards = sorted(base.glob("fdam_card_*.html"), key=lambda p: p.stat().st_mtime)
         return cards[-1:]
     return []
 
@@ -197,11 +203,7 @@ def collect_fresh_artifacts(
     fresh: list[Path] = []
     for key, _argv in steps:
         for path in report_artifacts(key, answers_by_report.get(key, {})):
-            if (
-                path not in fresh
-                and path.is_file()
-                and path.stat().st_mtime >= started_ts
-            ):
+            if path not in fresh and path.is_file() and path.stat().st_mtime >= started_ts:
                 fresh.append(path)
     return fresh
 
@@ -249,8 +251,7 @@ def scan_reports(root: Path = ROOT) -> list[ReportEntry]:
         for path in base.glob(pattern):
             if path.name == "index.html":
                 continue
-            entries.append(
-                ReportEntry(_report_title(category, path), path, category))
+            entries.append(ReportEntry(_report_title(category, path), path, category))
     return entries
 
 
@@ -278,21 +279,23 @@ def build_reports_index(root: Path = ROOT) -> Path:
             continue
         rows: list[str] = []
         for e in entries:
-            rel = urllib.parse.quote(
-                e.path.relative_to(out.parent).as_posix())
+            rel = urllib.parse.quote(e.path.relative_to(out.parent).as_posix())
             mtime = datetime.fromtimestamp(e.path.stat().st_mtime)
             rows.append(
                 f"<tr><td><a href='{rel}'>{html.escape(e.title)}</a></td>"
                 f"<td>{mtime:%Y-%m-%d %H:%M}</td>"
-                f"<td class='size'>{_fmt_size(e.path.stat().st_size)}</td></tr>")
+                f"<td class='size'>{_fmt_size(e.path.stat().st_size)}</td></tr>"
+            )
         sections.append(
             f"<section><h2>{category}"
             f"<span class='count'>{len(entries)}</span></h2>"
-            f"<table>{''.join(rows)}</table></section>")
+            f"<table>{''.join(rows)}</table></section>"
+        )
 
     total = sum(len(v) for v in groups.values())
     body = "".join(sections) or (
-        "<p class='empty'>尚无已生成报告。先在菜单中选择一个报告生成。</p>")
+        "<p class='empty'>尚无已生成报告。先在菜单中选择一个报告生成。</p>"
+    )
     generated = datetime.now().strftime("%Y-%m-%d %H:%M")
     page = f"""<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
@@ -365,11 +368,11 @@ def collect_answers(report: str, input_fn: Callable[[str], str]) -> dict[str, ob
     answers: dict[str, object] = {}
     for spec in REPORT_PARAMS[report]:
         answers[spec.key] = ask(
-            f"{spec.prompt}（{spec.hint}）", spec.default_fn(), spec.validate, input_fn)
+            f"{spec.prompt}（{spec.hint}）", spec.default_fn(), spec.validate, input_fn
+        )
     if report == "kline":
         # 回放模式默认关（spec §3：y 开启），不能复用回车=是的 ask_yes。
-        answers["replay"] = input_fn(
-            "使用 ReplayEngine 回放口径? [y/N]: ").strip().lower() == "y"
+        answers["replay"] = input_fn("使用 ReplayEngine 回放口径? [y/N]: ").strip().lower() == "y"
     return answers
 
 
@@ -389,7 +392,8 @@ def _chain_reports(key: str) -> list[str]:
 
 def _available_items() -> list[tuple[str, str]]:
     return [
-        (key, label) for key, label in MENU_ITEMS
+        (key, label)
+        for key, label in MENU_ITEMS
         if key in ("all", "hub") or SCRIPT_PATHS[key].exists()
     ]
 
@@ -428,6 +432,8 @@ def menu_loop() -> int:
             print(f"报告脚本异常: {type(exc).__name__}: {exc}")
             code = 3
         fresh = collect_fresh_artifacts(steps, answers_by_report, started_ts)
+        index_path = build_reports_index()
+        print(f"报告中心已更新: {index_path.resolve().as_uri()}")
         if fresh:
             print()
             for path in fresh:
@@ -442,7 +448,54 @@ def menu_loop() -> int:
             return 3
 
 
-def main() -> int:
+def run_noninteractive(selection: str, open_browser: bool = True) -> int:
+    """非交互执行报告链路并刷新报告中心（供 CLI/自动化调用）。"""
+    answers_by_report = {
+        "liquidity": {},
+        "kline": {"symbols": "", "limit": "", "source": "", "replay": False},
+    }
+    reports = _chain_reports(selection)
+    steps = [(r, build_argv(r, answers_by_report.get(r, {}))) for r in reports]
+    print()
+    for r, argv in steps:
+        print(f"即将执行: {command_preview(r, argv)}")
+    started_ts = datetime.now().timestamp()
+    try:
+        code = run_chain(steps, run_report)
+    except Exception as exc:  # 报告脚本自身异常：返回退出码 3
+        print(f"报告脚本异常: {type(exc).__name__}: {exc}")
+        code = 3
+    fresh = collect_fresh_artifacts(steps, answers_by_report, started_ts)
+    index_path = build_reports_index()
+    print(f"报告中心已更新: {index_path.resolve().as_uri()}")
+    for path in fresh:
+        print(f"  报告: {path.resolve().as_uri()}")
+    if open_browser and fresh:
+        try:
+            opened = open_in_browser(fresh)
+            print(f"已在浏览器打开 {opened}/{len(fresh)} 份新报告。")
+        except Exception as exc:
+            print(f"浏览器打开失败（可点击上方路径手动查看）: {exc}")
+    print(f"执行结束，退出码 {code}。")
+    return code
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="ChronoForge 报告生成入口")
+    parser.add_argument(
+        "--all", action="store_true", help="非交互执行全链路（默认参数）并刷新报告中心"
+    )
+    parser.add_argument(
+        "--only",
+        choices=["liquidity", "kline", "fdam", "fdam_card", "all"],
+        default=None,
+        help="非交互只执行指定报告（all 等同 --all）",
+    )
+    parser.add_argument("--no-open", action="store_true", help="不自动打开浏览器")
+    args = parser.parse_args(argv)
+    if args.all or args.only:
+        selection = "all" if args.all else str(args.only)
+        return run_noninteractive(selection, open_browser=not args.no_open)
     try:
         return menu_loop()
     except KeyboardInterrupt:

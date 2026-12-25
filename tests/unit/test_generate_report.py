@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import sys
+from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -24,6 +25,26 @@ def _load():
 
 
 gr = _load()
+
+
+def test_run_noninteractive_uses_defaults_and_rebuilds_hub(monkeypatch) -> None:
+    captured: list[object] = []
+
+    def fake_chain(steps, runner):
+        captured.append((steps, runner))
+        return 0
+
+    monkeypatch.setattr(gr, "_chain_reports", lambda _sel: ["liquidity", "kline"])
+    monkeypatch.setattr(gr, "run_chain", fake_chain)
+    monkeypatch.setattr(gr, "collect_fresh_artifacts", lambda *_a: [])
+    monkeypatch.setattr(
+        gr, "build_reports_index", lambda: Path("/tmp/reports-index.html")
+    )
+
+    code = gr.run_noninteractive("all", open_browser=False)
+    assert code == 0
+    steps = captured[0][0]
+    assert steps == [("liquidity", []), ("kline", [])]
 
 
 def test_validate_date_accepts_iso() -> None:
@@ -48,23 +69,45 @@ def test_validate_symbols_requires_token() -> None:
 
 
 def test_build_argv_liquidity_with_date() -> None:
-    assert gr.build_argv("liquidity", {"date": "2026-11-25"}) == [
-        "--date", "2026-11-25"]
+    assert gr.build_argv("liquidity", {"date": "2026-11-25"}) == ["--date", "2026-11-25"]
 
 
 def test_build_argv_kline_full() -> None:
-    argv = gr.build_argv("kline", {
-        "symbols": "BTCUSDT ETHUSDT", "limit": "30", "source": "ccxt",
-        "replay": True,
-    })
-    assert argv == ["--symbol", "BTCUSDT", "--symbol", "ETHUSDT",
-                    "--limit", "30", "--source", "ccxt", "--replay"]
+    argv = gr.build_argv(
+        "kline",
+        {
+            "symbols": "BTCUSDT ETHUSDT",
+            "limit": "30",
+            "source": "ccxt",
+            "replay": True,
+        },
+    )
+    assert argv == [
+        "--symbol",
+        "BTCUSDT",
+        "--symbol",
+        "ETHUSDT",
+        "--limit",
+        "30",
+        "--source",
+        "ccxt",
+        "--replay",
+    ]
 
 
 def test_build_argv_kline_omits_unset() -> None:
-    assert gr.build_argv("kline", {
-        "symbols": "", "limit": "", "source": "", "replay": False,
-    }) == []
+    assert (
+        gr.build_argv(
+            "kline",
+            {
+                "symbols": "",
+                "limit": "",
+                "source": "",
+                "replay": False,
+            },
+        )
+        == []
+    )
 
 
 def test_ask_returns_default_on_empty() -> None:
@@ -157,14 +200,16 @@ def test_collect_answers_kline_defaults() -> None:
 def test_collect_answers_kline_overrides() -> None:
     inputs = iter(["BTCUSDT ETHUSDT", "30", "ccxt", "y"])
     out = gr.collect_answers("kline", lambda _p: next(inputs))
-    assert out == {"symbols": "BTCUSDT ETHUSDT", "limit": "30",
-                   "source": "ccxt", "replay": True}
+    assert out == {"symbols": "BTCUSDT ETHUSDT", "limit": "30", "source": "ccxt", "replay": True}
 
 
 def test_selection_to_chain_steps_single() -> None:
-    steps = gr.selection_to_chain_steps("kline", {
-        "kline": {"symbols": "BTCUSDT", "limit": "", "source": "", "replay": False},
-    })
+    steps = gr.selection_to_chain_steps(
+        "kline",
+        {
+            "kline": {"symbols": "BTCUSDT", "limit": "", "source": "", "replay": False},
+        },
+    )
     assert steps == [("kline", ["--symbol", "BTCUSDT"])]
 
 
@@ -186,11 +231,14 @@ def test_menu_items_include_fdam_card() -> None:
 
 def test_all_chain_includes_all_reports() -> None:
     """全链路覆盖所有已注册报告（流动性 → K线 → FDAM HTML → FDAM 计算卡）。"""
-    steps = gr.selection_to_chain_steps("all", {
-        "liquidity": {}, "kline": {},
-    })
-    assert [r for r, _argv in steps] == [
-        "liquidity", "kline", "fdam", "fdam_card"]
+    steps = gr.selection_to_chain_steps(
+        "all",
+        {
+            "liquidity": {},
+            "kline": {},
+        },
+    )
+    assert [r for r, _argv in steps] == ["liquidity", "kline", "fdam", "fdam_card"]
 
 
 def test_all_chain_filters_missing_scripts(tmp_path) -> None:
@@ -215,12 +263,14 @@ def test_build_argv_fdam_card_no_params() -> None:
 def test_collect_answers_fdam_card_no_params() -> None:
     def _fail(_prompt: str) -> str:
         raise AssertionError("fdam_card 无参数，不应询问")
+
     assert gr.collect_answers("fdam_card", _fail) == {}
 
 
 def test_collect_answers_fdam_no_params() -> None:
     def _fail(_prompt: str) -> str:
         raise AssertionError("fdam 无参数，不应询问")
+
     assert gr.collect_answers("fdam", _fail) == {}
 
 
@@ -252,6 +302,17 @@ def test_report_artifacts_liquidity_with_date(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(gr, "ROOT", tmp_path)
     paths = gr.report_artifacts("liquidity", {"date": "2026-11-25"})
     assert paths == [tmp_path / "reports" / "daily_liquidity" / "2026-11-25.html"]
+
+
+def test_default_us_date_backfills_non_trading_day(monkeypatch) -> None:
+    """非交易日默认报告日回补上一交易日（与 pipeline.run_report 默认解析口径一致）。"""
+    monkeypatch.setattr(gr, "us_report_date", lambda: date(2026, 11, 8))  # 周日
+    assert gr._default_us_date() == "2026-11-06"
+
+
+def test_default_us_date_trading_day(monkeypatch) -> None:
+    monkeypatch.setattr(gr, "us_report_date", lambda: date(2026, 11, 9))  # 周一
+    assert gr._default_us_date() == "2026-11-09"
 
 
 def test_report_artifacts_fdam_static(tmp_path, monkeypatch) -> None:
@@ -302,8 +363,7 @@ def test_collect_fresh_artifacts_filters_stale(tmp_path, monkeypatch) -> None:
     steps = [("liquidity", [])]
     answers = {"liquidity": {"date": "2026-11-25"}}
     assert gr.collect_fresh_artifacts(steps, answers, 0) == [f]
-    assert gr.collect_fresh_artifacts(
-        steps, answers, f.stat().st_mtime + 1) == []
+    assert gr.collect_fresh_artifacts(steps, answers, f.stat().st_mtime + 1) == []
 
 
 def test_collect_fresh_artifacts_ignores_missing(tmp_path, monkeypatch) -> None:

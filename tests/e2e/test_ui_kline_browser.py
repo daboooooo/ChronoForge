@@ -238,6 +238,29 @@ def test_vegas_multi_and_envelope_layers(page) -> None:
     assert state["envs"] == expected_env, (state, expected_env)
 
 
+def test_dataset_prev_next_buttons(page) -> None:
+    """需求变更 2026-12-12：顶部 前一个/后一个 按钮循环切换数据集，等效下拉选择。"""
+    runs = _get("/api/kline/runs")["runs"]
+    run_id = runs[0]["run_id"]
+    ds = _get(f"/api/kline/datasets?run_id={run_id}")["datasets"]
+    if len(ds) < 2:
+        pytest.skip("数据集不足两个")
+    _goto_kline(page)
+    cur = page.evaluate("document.querySelectorAll('#main select')[1].value")
+    idx0 = next(i for i, d in enumerate(ds) if d["key"] == cur)
+    prev_key = ds[(idx0 - 1) % len(ds)]["key"]
+    next_key = ds[(idx0 + 1) % len(ds)]["key"]
+    page.locator("#main button", has_text="前一个").click()
+    page.wait_for_timeout(2000)
+    assert page.evaluate("document.querySelectorAll('#main select')[1].value") == prev_key
+    page.locator("#main button", has_text="后一个").click()
+    page.wait_for_timeout(2000)
+    assert page.evaluate("document.querySelectorAll('#main select')[1].value") == cur
+    page.locator("#main button", has_text="后一个").click()
+    page.wait_for_timeout(2000)
+    assert page.evaluate("document.querySelectorAll('#main select')[1].value") == next_key
+
+
 def test_envelope_segment_toggle_buttons(page) -> None:
     """需求变更：envelope/segment 为可选图层——按钮切换即时生效，segment 按 direction 着色。"""
     runs = _get("/api/kline/runs")["runs"]

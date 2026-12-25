@@ -31,7 +31,6 @@ import time
 import uuid
 from collections import deque
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 from . import registry
@@ -87,6 +86,9 @@ class TaskRun:
         self.exit_code: int | None = None
         self.started_at: str | None = None
         self.ended_at: str | None = None
+        # 产物新鲜度阈值（口径同 generate_report.py::collect_fresh_artifacts
+        # 的 started_ts）：跳过/失败时旧产物不得被当成本轮新报告
+        self.started_ts = time.time()
         self.pid: int | None = None
         self.artifacts: list[str] = []
         self.steps: list[dict[str, Any]] = []
@@ -277,9 +279,19 @@ class TaskManager:
             step_argv = self._argv(script, "python", args)
             run.steps.append({"key": key, "script": script, "argv": step_argv})
             run.push_line(f"[{i}/{len(steps)}] {key} $ {' '.join(step_argv)}")
+            step_started_ts = time.time()
             exit_code = await self._exec(run, step_argv, "python", spec.timeout_s)
             run.steps[-1]["exit_code"] = exit_code
+            run.steps[-1]["artifacts"] = self._fresh_artifacts(run, key, step_started_ts)
             run.push_line(f"[{i}/{len(steps)}] {key} exit {exit_code}")
+            if not run.steps[-1]["artifacts"] and run.state not in TERMINAL_STATES:
+                hint = (
+                    "（liquidity exit 0 = 本轮无需生成新日报，原因见上方脚本输出："
+                    "非交易日回补对象已存在，或显式指定了非交易日）"
+                    if key == "liquidity" and exit_code == 0
+                    else ""
+                )
+                run.push_line(f"[{i}/{len(steps)}] {key}：本轮无新报告产物{hint}")
             if run.state in TERMINAL_STATES:
                 return None
             if key == "liquidity" and exit_code == 3 and len(steps) > 1:
@@ -289,9 +301,23 @@ class TaskManager:
                 return 3
         return exit_code
 
-    async def _exec(
-        self, run: TaskRun, argv: list[str], kind: str, timeout_s: int
-    ) -> int | None:
+    def _fresh_artifacts(self, run: TaskRun, key: str, since_ts: float) -> list[str]:
+        """该报告步骤本轮新生成的主产物相对路径（可能为空）。
+
+        口径同 generate_report.py::collect_fresh_artifacts：以 mtime ≥ 步骤开始
+        时刻判定新鲜度——非交易日跳过、失败等场景下旧产物不会被误当成新报告。
+        """
+        try:
+            module = _load_generate_report()
+            paths = module.report_artifacts(key, dict(run.params))
+        except Exception as exc:
+            run.push_line(f"[ui] {key} 产物推断失败（不影响任务结果）: {exc}")
+            return []
+        return [
+            str(p.relative_to(ROOT)) for p in paths if p.is_file() and p.stat().st_mtime >= since_ts
+        ]
+
+    async def _exec(self, run: TaskRun, argv: list[str], kind: str, timeout_s: int) -> int | None:
         proc = await asyncio.create_subprocess_exec(
             *argv,
             cwd=ROOT,
@@ -369,31 +395,29 @@ class TaskManager:
 
     def _collect_artifacts(self, run: TaskRun) -> None:
         spec = run.spec
-        paths: list[Path] = []
-        try:
-            module = _load_generate_report()
-            keys = list(spec.chain) if spec.chain else [spec.id.removeprefix("report_")]
-            for key in keys:
-                if key in ("liquidity", "kline", "fdam", "fdam_card"):
-                    for p in module.report_artifacts(key, dict(run.params)):
-                        if p.is_file():
-                            paths.append(p)
-        except Exception as exc:
-            run.push_line(f"[ui] 产物推断失败（不影响任务结果）: {exc}")
+        rels: list[str] = []
+        if spec.chain:
+            # 链路：复用各步骤已判定的新鲜产物（_run_chain 逐步记录）
+            for step in run.steps:
+                rels.extend(step.get("artifacts") or [])
+        elif spec.id.startswith("report_"):
+            key = spec.id.removeprefix("report_")
+            if key in ("liquidity", "kline", "fdam", "fdam_card"):
+                rels = self._fresh_artifacts(run, key, run.started_ts)
         if spec.id == "viz_refresh":
             for name in ("data.js", "data.json"):
                 p = ROOT / "visualization" / name
                 if p.is_file():
-                    paths.append(p)
+                    rels.append(f"visualization/{name}")
         if spec.id == "dataset_stats":
             p = ROOT / "var" / "run" / "dataset_stats_ui.txt"
             if p.is_file():
-                paths.append(p)
-        seen: set[Path] = set()
-        for p in paths:
-            if p not in seen:
-                seen.add(p)
-                run.artifacts.append(str(p.relative_to(ROOT)))
+                rels.append("var/run/dataset_stats_ui.txt")
+        seen: set[str] = set()
+        for rel in rels:
+            if rel not in seen:
+                seen.add(rel)
+                run.artifacts.append(rel)
         if run.artifacts:
             run.push_line("[ui] 产物: " + " · ".join(run.artifacts))
 

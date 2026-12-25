@@ -72,6 +72,7 @@ SERIES_SPECS: tuple[SeriesSpec, ...] = (
 GAP_CATEGORY_LABEL = {
     "await_release": "未到发布时点（正常）",
     "needs_check": "源侧数据异常或批次问题（需查）",
+    "info": "已停用（无需处理）",
 }
 
 # 核心序列关联的数据集：其源侧异常仍需逐条呈现，其余非核心噪音折叠计数。
@@ -248,7 +249,7 @@ def classify_gaps(
             category = "needs_check" if any(d in anomaly_datasets for d in linked) \
                 else "await_release"
         elif kind == "dataset_failed":
-            category = "needs_check"
+            category = "info" if gap.get("enabled") is False else "needs_check"
         else:
             category = "needs_check"
         gap["category"] = category

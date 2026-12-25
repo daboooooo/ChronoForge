@@ -163,6 +163,15 @@ ui/
 - 子进程工作目录 = 项目根；`uv run` 执行；透传 `HTTP(S)_PROXY` 与 `.env`。
 - 超时上限按任务配置（fdam_card 15 分钟、daily 20 分钟、其余默认 10 分钟）；链路任务
   超时 = 各步之和 + 余量（≥30 分钟）。超时与取消的信号策略见下条。
+- 链路步骤产物按**本轮新鲜度**判定（口径同
+  `generate_report.py::collect_fresh_artifacts`：产物 mtime ≥ 步骤开始时刻），
+  逐步记录进 `steps[].artifacts`；步骤 exit 0 但无新产物时在日志显式标注
+  （liquidity exit 0 = 本轮无需生成：非交易日回补对象已存在，或显式指定了
+  非交易日——原因见脚本输出）。流动性日报默认口径：美东非交易日自动回补
+  上一交易日的缺失日报，已存在则 exit 0 跳过（2026-12-14 全链路缺陷修复，
+  消除非交易日静默跳过造成的「报告没生成」误会）。
+  运行级 `artifacts` = 各步骤新鲜产物并集——跳过/失败步骤的旧产物不得混入，
+  避免报告中心未更新却被产物列表误导。
 - 取消/超时信号分级（对齐各脚本既有中断语义）：
   - **Python 脚本**（报告/回填/dataset_stats）：SIGINT → 宽限 5s → SIGTERM → SIGKILL。
     `backfill_datasets.py` 的中断安全路径（当前窗口记 CANCELLED、未启动任务取消、
@@ -241,10 +250,10 @@ queued → running → success │ failed │ timeout │ cancelled
 
 ### P4 K线形态浏览器（核心差异化页面）
 
-- 筛选区：run 下拉（默认最新，支持 `#/kline?run=&key=` 预选）、symbol 单选下拉、方向/形态类型过滤
+- 筛选区：run 下拉（默认最新，支持 `#/kline?run=&key=` 预选）、symbol 单选下拉（顶部「前一个/后一个」按钮按下拉顺序循环切换）、方向/形态类型过滤
 - 主区：ECharts 蜡烛图（canonical OHLCV 最近 N 根，interval 按 series 间距推断）+ EMA144/169 + Vegas 1x/2x/4x 通道带 + envelope/segment 可选直线叠层（按钮切换；区间内所有与显示窗口相交的 envelope/segment 全部绘制，跨窗口端点 clamp 后按 k·index+b 线性外推，segment 按 direction 虚线着色；远端外推线会拉伸 y 轴，可用开关关闭图层）
 - 形态层：`patterns` 以 markArea 区间叠加（多空方向着色，区间标签显示类型与分数；点击交互暂未实现）
-- 侧栏：该 symbol 的 `summary`（趋势/涨跌幅/ATR%）、`signals` 列表、`structure`（最新 ZigZag 极性/包络）
+- 侧栏：该 symbol 的 `summary`（趋势/涨跌幅/ATR%）、`signals` 列表、`structure`（最新 ZigZag 极性/包络；reversal_points/segments 全量入 json 不截断，UI 按显示窗口过滤）
 - 底部：形态统计表（跨 symbol 汇总当前 run 的 patterns 按 type 计数）
 
 ### P5 数据集浏览
@@ -327,3 +336,4 @@ queued → running → success │ failed │ timeout │ cancelled
 | 静态托管（M4） | `/reports/`、`/viz/` 挂载需 `html=True` 才能在目录根自动服务 index.html（P6 iframe 依赖） |
 | 时区统一展示（M4 后打磨） | §9.8 落地：前端展示层统一转换为 Asia/Shanghai（Intl formatter）；已知口径按 UTC 语义解析——ISO 带 Z/±tz、naive ISO（chronoforge 全库 naive=UTC，meta.py `datetime.now(UTC).replace(tzinfo=None)` 口径）、`… UTC` 文本；无法解析的口径如实显示原文不猜时区。覆盖总览/任务历史/报告中心/数据集/kline 图轴与标注/页脚；API 载荷仍返回原始字符串（证据不变形） |
 | 形态浏览器审计修复（M4 后） | 2026-12-11 只读审计（docs/review/2026-12-11-kline-browser-audit.md，NOT READY）按 G-K1~G-K6 修复：h() 布尔属性、tooltip OHLC 五维解构、json 截断上限 300+显式标记、fetch_bars 按 interval 过滤（错标根因）、前端状态机；并按用户需求落地 series 1000 根 / 默认显示 500 根 / Vegas 1x·2x·4x 通道带 / envelopes 全保留直线图层；历史错标 run 保留，口径以新 run 为准 |
+| 形态浏览器 structure 全保留 + 数据集切换（M4 后） | 2026-12-12：structure 的 reversal_points/segments 全量入 json（原 `[-6:]`/`[-3:]` 截断致 segment 只画最后两个极点），payload 透传去掉 `[-40:]` 截断，UI 按显示窗口过滤；顶部「前一个/后一个」按钮按数据集下拉顺序循环切换；口径以重跑 run（≥20261211T230354Z）为准，历史 run 数据不全 |

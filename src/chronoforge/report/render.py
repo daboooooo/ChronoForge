@@ -30,7 +30,10 @@ def _fmt(value: Any, digits: int = 2) -> str:
 def _chg(value: Any, digits: int = 1) -> str:
     if value is None:
         return "缺失"
-    return f"{float(value):+.{digits}f}"
+    number = float(value)
+    if number == 0:
+        number = 0.0  # 避免 -0.0 显示成「-0.0」
+    return f"{number:+.{digits}f}"
 
 
 def _pct(value: Any, digits: int = 1) -> str:
@@ -161,11 +164,14 @@ def _regime_directions_text(regime: dict[str, Any]) -> str:
 def _regime_components_text(regime: dict[str, Any]) -> str:
     c = regime.get("components", {})
     res = c.get("reserve", {})
+    asof = c.get("asof") or {}
+    rrp_asof = f"（截至 {asof['rrp']}）" if asof.get("rrp") else ""
+    tga_asof = f"（截至 {asof['tga']}）" if asof.get("tga") else ""
     return (
         f"准备金 {_fmt(res.get('level_t'), 3)}T {res.get('zone') or '未知'}"
         f"（4 周 {_chg(res.get('chg4w_b'))}B）"
-        f" · ON RRP 4 周 {_chg(c.get('rrp_chg4w_b'))}B"
-        f" · TGA 4 周 {_chg(c.get('tga_chg4w_b'))}B"
+        f" · ON RRP 4 周 {_chg(c.get('rrp_chg4w_b'))}B{rrp_asof}"
+        f" · TGA 4 周 {_chg(c.get('tga_chg4w_b'))}B{tga_asof}"
         f" · SOFR−EFFR {_fmt(c.get('spread_bp'), 1)}bp"
         f" · SRF 30 日峰值 {_fmt(c.get('srf_max30d_b'), 2)}B"
         f" · VIX {_fmt(c.get('vix'), 1)}"
@@ -242,8 +248,7 @@ def render_markdown(
         f"> 最近批次：{batch.get('status', '缺失')}"
         f"（{batch.get('finished_at') or '无状态文件'}）"
     )
-    for gap in _failure_gaps(facts)[:3]:
-        lines.append(f"> **需你处理**：{_gap_detail_text(gap)}。下一步：{gap.get('next_step')}")
+    lines.extend(_attention_md_lines(facts))
     lines.append(f"> 生成方式：{narrative['mode']}（确定性规则模板，无 LLM）")
     lines.append(f"> {narrative['calendar_line']}")
     lines.append("")
@@ -518,17 +523,19 @@ _JS_CHARTS = r"""
       data:pairs(p.t,p.onrrp)});
     init("chart-pool",base({yAxis:yVal({name:"T",min:0}),series:series}));
   }
-  // 3) 周度分解（RRP 归零时不再占一根恒零柱子）
+  // 3) 周度分解：正负堆叠柱（分项代数和恰为 ΔR，柱顶圆点为 ΔR 核记）
   if(c.decomp&&c.decomp.t.length){
     const p=c.decomp;
-    const keys=[["dR","ΔR",C.blue],["dA","ΔA",C.grey],["tga","TGA",C.orange],
-                ["cash","现金",C.purple],["other","其他",C.yellow]];
-    if(!p.onrrp_zero) keys.splice(3,0,["onrrp","ON RRP",C.cyan]);
+    const keys=[["dA","ΔA",C.grey],["tga","TGA",C.orange],
+                ["onrrp","ON RRP",C.cyan],["cash","现金",C.purple],["other","其他",C.yellow]];
     init("chart-decomp",base({
       xAxis:xCat(p.t),
       yAxis:yVal({name:"B"}),
-      series:keys.map(([k,label,color])=>({name:label,type:"bar",barMaxWidth:12,
-        itemStyle:{color:color},data:p.series[k]}))
+      series:keys.map(([k,label,color])=>({name:label,type:"bar",stack:"decomp",
+        barMaxWidth:18,itemStyle:{color:color},data:p.series[k]})).concat([
+        {name:"ΔR",type:"scatter",symbolSize:6,itemStyle:{color:C.blue},
+         data:pairs(p.t,p.series.dR)}
+      ])
     }));
   }
   // 4) 资金面：spread/SRF 阈值线 + 两者同日出现
@@ -708,6 +715,23 @@ def _failure_gaps(facts: dict[str, Any]) -> list[dict[str, Any]]:
     return [g for g in facts.get("gaps", []) if g.get("kind") == "dataset_failed"]
 
 
+def _attention_md_lines(facts: dict[str, Any]) -> list[str]:
+    """Markdown 首屏关注行：启用中的硬失败优先，停用项标为「无需处理」。"""
+    failures = _failure_gaps(facts)
+    enabled = [g for g in failures if g.get("enabled") is not False]
+    disabled = [g for g in failures if g.get("enabled") is False]
+    lines: list[str] = []
+    for gap in (enabled + disabled)[:3]:
+        if gap.get("enabled") is False:
+            lines.append(f"> {_gap_detail_text(gap)}（无需处理）")
+        else:
+            lines.append(
+                f"> **需你处理**：{_gap_detail_text(gap)}。"
+                f"下一步：{gap.get('next_step')}"
+            )
+    return lines
+
+
 def _gap_detail_text(gap: dict[str, Any]) -> str:
     kind = str(gap.get("kind") or "")
     if kind == "dataset_failed":
@@ -738,11 +762,13 @@ def _gap_md_lines(facts: dict[str, Any]) -> list[str]:
     gaps = facts.get("gaps", [])
     if not gaps:
         return ["- 未发现显式缺口。", ""]
-    grouped: dict[str, list[dict[str, Any]]] = {"await_release": [], "needs_check": []}
+    grouped: dict[str, list[dict[str, Any]]] = {
+        "await_release": [], "needs_check": [], "info": [],
+    }
     for gap in gaps:
         grouped.setdefault(str(gap.get("category") or "needs_check"), []).append(gap)
     lines: list[str] = []
-    for key in ("needs_check", "await_release"):
+    for key in ("needs_check", "await_release", "info"):
         items = grouped[key]
         if not items:
             continue
@@ -1360,7 +1386,8 @@ def _chart_notes(facts: dict[str, Any]) -> dict[str, str]:
     )
     decomp_note = (
         f"最近一周 ΔR {_chg(latest.get('dR'))} B{dom_text}；"
-        "正柱回补准备金，负柱抽水，合计与 ΔR 的差额为不可拆残差。"
+        "各分项正负堆叠：0 轴上方为回补、下方为抽水，分项代数和恰为 ΔR"
+        "（柱顶圆点即 ΔR）；「其他」为不可拆残差。"
     )
 
     f = m["funding"]
@@ -1476,7 +1503,7 @@ def render_html(
         '<span class="badge danger">数据降级（见缺口与 as-of）</span>'
         if facts.get("status") == "degraded" else ""
     )
-    decomp_title = ("周度流动性分解（近 13 周，B；ON RRP 已归零，不占柱）"
+    decomp_title = ("周度流动性分解（近 13 周，B；ON RRP 已归零）"
                     if decomp_zero else "周度流动性分解（近 13 周，B）")
     notes = _chart_notes(facts)
     etf_flow_start = ((charts.get("etf_flow") or {}).get("flow_t") or [None])[0]

@@ -32,7 +32,10 @@ def _num(value: Any, digits: int = 2, suffix: str = "") -> str:
 def _chg(value: Any, digits: int = 1) -> str:
     if value is None:
         return "缺失"
-    return f"{float(value):+.{digits}f} B"
+    number = float(value)
+    if number == 0:
+        number = 0.0  # 避免 -0.0 显示成「-0.0」
+    return f"{number:+.{digits}f} B"
 
 
 def _date(value: Any) -> str:
@@ -110,31 +113,38 @@ def _pool_bullets(facts: dict[str, Any]) -> list[str]:
     head = (
         f"可调池已退化为两个（{_asof_note(t.get('latest_date'))}）："
         f"准备金 {_num(lv.get('reserve'), 3)} T、TGA {_num(lv.get('tga'), 3)} T；"
-        f"ON RRP {_num(lv.get('onrrp'), 3)} T 已结构性归零，不再计入缓冲。"
+        f"ON RRP {_num(lv.get('onrrp'), 3)} T 处于零值平台（低于 20 B 视为归零），"
+        "不再计入缓冲。"
         if zero else
         f"三池（{_asof_note(t.get('latest_date'))}）：准备金 {_num(lv.get('reserve'), 3)} T、"
         f"TGA {_num(lv.get('tga'), 3)} T、ON RRP {_num(lv.get('onrrp'), 3)} T。"
     )
+    latest = _date(t.get("latest_date"))
     lines = [
         head,
-        f"周变化：准备金 {_chg(c1.get('reserve'))}，TGA {_chg(c1.get('tga'))}，"
-        f"ON RRP {_chg(c1.get('onrrp'))}。",
-        f"4 周变化：准备金 {_chg(c4.get('reserve'))}，TGA {_chg(c4.get('tga'))}，"
-        f"ON RRP {_chg(c4.get('onrrp'))}。",
+        f"周变化（截至 {latest} 周序列）：准备金 {_chg(c1.get('reserve'))}，"
+        f"TGA {_chg(c1.get('tga'))}，ON RRP {_chg(c1.get('onrrp'))}。",
+        f"4 周变化（截至 {latest} 周序列）：准备金 {_chg(c4.get('reserve'))}，"
+        f"TGA {_chg(c4.get('tga'))}，ON RRP {_chg(c4.get('onrrp'))}。",
     ]
     if zero:
         daily = facts.get("charts", {}).get("tga_daily", {}).get("v", [])
         tga_d = daily[-1] if daily else None
         weekly = lv.get("tga")
         gap = (
-            round(float(weekly) * 1000.0 - float(tga_d), 1)
+            round(float(tga_d) - float(weekly) * 1000.0, 1)
             if tga_d is not None and weekly is not None else None
         )
         weekly_b = round(float(weekly) * 1000.0, 1) if weekly is not None else None
+        rrp_c4 = c4.get("onrrp")
+        rrp_word = (
+            "回升" if rrp_c4 is not None and float(rrp_c4) > 0
+            else ("回落" if rrp_c4 is not None and float(rrp_c4) < 0 else "持平")
+        )
         lines.append(
             "RRP 归零后，财政抽水/投放直接落在准备金上：按 REL_016，TGA 与准备金之间"
             "不再有 RRP 缓冲，接近一对一排挤（本报告推断，非知识库原文结论）。"
-            f"ON RRP 4 周变化 {_chg(c4.get('onrrp'))} 是零附近的小幅回落，"
+            f"ON RRP 4 周变化 {_chg(rrp_c4)} 是零附近的小幅{rrp_word}，"
             "不改变零值平台判断。"
         )
         lines.append(
@@ -142,6 +152,8 @@ def _pool_bullets(facts: dict[str, Any]) -> list[str]:
             f"（{_asof_note(facts['metrics']['tga'].get('daily_asof'))}），"
             f"较周均 {_num(weekly, 3)} T（即 {_num(weekly_b, 1)} B）"
             f"相差 {_signed(gap)}；周均为周内均值，日值为最新观测，两种口径不混用。"
+            f"注：本条周均口径截至 {latest}；Regime 组件用最新日值（as-of 见组件标注），"
+            "两者时点不同。"
         )
     return lines
 
@@ -382,12 +394,28 @@ def _next_thursday(day: date) -> date:
     return day + timedelta(days=(3 - day.weekday()) % 7)
 
 
+def _event_config_stale_note(
+    as_of: Any, report_date: Any, max_age_days: int = 30
+) -> str:
+    """事件配置 as_of 过旧时返回醒目提示（未来日程可能缺失）。"""
+    try:
+        as_of_d = date.fromisoformat(str(as_of)[:10])
+        report_d = date.fromisoformat(str(report_date)[:10])
+    except ValueError:
+        return ""
+    age = (report_d - as_of_d).days
+    if age > max_age_days:
+        return f"（注意：事件配置 as_of 已 {age} 天未更新，未来日程可能缺失）"
+    return ""
+
+
 def _known_event_line(
     facts: dict[str, Any], next_h41: date, stats: dict[str, Any]
 ) -> str:
     """「下一次已知事件」：FOMC/CPI/NFP 读配置，H.4.1/DTS 为程序化日程。"""
     ev = facts.get("events") or {}
     horizon = int(ev.get("horizon_days", 90))
+    stale_note = _event_config_stale_note(ev.get("as_of"), facts.get("report_date"))
     if ev.get("error"):
         events_part = (
             f"事件配置读取失败（{ev['error']}），FOMC/CPI/NFP 日程不可用；"
@@ -415,6 +443,7 @@ def _known_event_line(
     provenance = (
         f"来源与访问日期见 {ev.get('config_path')}"
         f"（as_of {_date(ev.get('as_of'))}，访问 {_date(ev.get('accessed_at'))}）。"
+        f"{stale_note}"
     )
     return (
         f"⑤ 下一次已知事件：{events_part}"
@@ -474,24 +503,45 @@ def _judgment_bullets(facts: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _model_output_text(facts: dict[str, Any]) -> str:
+    """准备金结构模型输出文案；目标日早于报告日时显式标注已过期。"""
+    m = facts["metrics"]
+    forecast = m.get("reserve_forecast", {})
+    h1 = forecast.get("h1")
+    if not h1:
+        return "无可用准备金模型输出，本报告不提供方向判断。"
+    run_date = _date(forecast.get("run_date"))
+    target = _date(h1.get("target_date"))
+    stale_note = ""
+    try:
+        target_d = date.fromisoformat(target)
+        report_d = date.fromisoformat(str(facts.get("report_date"))[:10])
+        stale_days = (report_d - target_d).days
+        if stale_days > 0:
+            stale_note = (
+                f" ⚠ 模型已过期：目标日 {target} 早于报告日 {report_d}（已过 {stale_days} 天），"
+                "请重跑准备金结构预测"
+            )
+    except ValueError:
+        pass
+    return (
+        f"模型输出：结构模型 h=1 目标 {target} "
+        f"{_num(h1.get('predicted_t'), 3)} T（区间 {_num(h1.get('lower_t'), 3)}–"
+        f"{_num(h1.get('upper_t'), 3)} T，run {run_date}）{stale_note}；"
+        f"这是模型输出，不是本报告判断。"
+    )
+
+
 def _outlook_bullets(facts: dict[str, Any]) -> list[str]:
     m = facts["metrics"]
     r = m["reserve"]
     f = m["funding"]
     stats = facts.get("rules", {}).get("stats", {})
-    h1 = m.get("reserve_forecast", {}).get("h1")
     next_h41 = _next_thursday(date.fromisoformat(facts["report_date"]))
     lines: list[str] = []
 
     # 1. 当前状态
-    run_date = _date(m.get("reserve_forecast", {}).get("run_date"))
-    model = (
-        f"模型输出：结构模型 h=1 目标 {_date(h1.get('target_date'))} "
-        f"{_num(h1.get('predicted_t'), 3)} T（区间 {_num(h1.get('lower_t'), 3)}–"
-        f"{_num(h1.get('upper_t'), 3)} T，run {run_date}）；"
-        f"这是模型输出，不是本报告判断。"
-        if h1 else "无可用准备金模型输出，本报告不提供方向判断。"
-    )
+    model = _model_output_text(facts)
     lines.append(
         f"① 当前状态：准备金 {_num(r.get('level_t'), 3)} T（{r.get('zone')}，"
         f"4 周 {_chg(r.get('chg_4w_b'))}，13 周 {_chg(r.get('chg_13w_b'))}）；"
@@ -677,24 +727,39 @@ def _gap_bullets(facts: dict[str, Any]) -> list[str]:
     else:
         lines.append("未找到批次状态文件 var/run/daily_update.json；报告以各序列实际 as-of 为准。")
 
-    grouped: dict[str, list[dict[str, Any]]] = {"await_release": [], "needs_check": []}
+    grouped: dict[str, list[dict[str, Any]]] = {
+        "await_release": [], "needs_check": [], "info": [],
+    }
     for gap in facts.get("gaps", []):
         grouped.setdefault(str(gap.get("category") or "needs_check"), []).append(gap)
-    lines.append("缺口按事实分两类，两类都保留展示：")
-    for key in ("await_release", "needs_check"):
+    lines.append("缺口按事实分类，全部保留展示：")
+    for key in ("await_release", "needs_check", "info"):
         label = GAP_CATEGORY_LABEL[key]
         items = grouped[key]
         if not items:
             lines.append(f"{label}：无。")
             continue
-        lines.append(f"{label}：{len(items)} 项。")
         collapsed = [
             g for g in items
             if g.get("kind") == "source_anomaly" and g.get("collapse", True)
         ]
-        for gap in items:
-            if gap.get("kind") == "source_anomaly" and gap.get("collapse", True):
-                continue
+        visible = [
+            g for g in items
+            if not (g.get("kind") == "source_anomaly" and g.get("collapse", True))
+        ]
+        if collapsed:
+            if visible:
+                lines.append(
+                    f"{label}：{len(visible)} 项（另有 {len(collapsed)} 个"
+                    "非核心数据集自动处理已折叠）。"
+                )
+            else:
+                lines.append(
+                    f"{label}：无（{len(collapsed)} 个非核心数据集自动处理已折叠）。"
+                )
+        else:
+            lines.append(f"{label}：{len(items)} 项。")
+        for gap in visible:
             lines.append(f"{_gap_text(gap)}；下一步：{gap.get('next_step')}")
         if collapsed:
             lines.append(_collapsed_anomaly_line(collapsed))

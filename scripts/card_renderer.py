@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import argparse
+import html as _html
 import json
 import sys
 from pathlib import Path
@@ -228,6 +229,7 @@ html,body{
       <div class="fl-text">历史敏感度为描述性关联，非美联储官方目标权重。</div>
       <div class="fl-text">数据为最新 vintage，非严格实时回测。"""
         """压力指数 2010-19 基准 ±3σ 截断。</div>
+      __WARNINGS_HTML__
     </div>
     <div class="fl-right">
       <div class="fl-brand">ChronoForge · FDAM v1</div>
@@ -386,11 +388,17 @@ def build_html(payload: dict, gen_time: str) -> str:
         direction_short[:42] + "…" if len(direction_short) > 42 else direction_short
     )
 
+    warnings = [str(w) for w in (p.get("warnings") or []) if str(w).strip()]
+    warnings_html = "".join(
+        f'<div class="fl-text" style="color:#f7931a">⚠ {_html.escape(w)}</div>'
+        for w in warnings
+    )
     html = HTML_TEMPLATE
     replacements = {
         "__CARD_W__": str(CARD_W),
         "__CARD_H__": str(CARD_H),
         "__LAST_DATE__": last_date,
+        "__WARNINGS_HTML__": warnings_html,
         "__PRESSURE_HTML__": pressure_html,
         "__MARGIN__": margin_str,
         "__MARGIN_CLASS__": margin_class,

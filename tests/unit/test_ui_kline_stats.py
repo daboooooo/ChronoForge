@@ -79,3 +79,20 @@ def test_dataset_payload_includes_segments_and_envelopes(run_dir) -> None:
     assert len(out["structure"]["envelopes"]) == 1
     assert out["structure"]["envelopes"][0]["weight"] == 3
     assert out["structure"]["last_pole_type"] == "high"  # 既有字段不回归
+
+
+def test_dataset_payload_keeps_all_reversal_points(run_dir) -> None:
+    """需求变更 2026-12-12：reversal_points 全量透传（原 [-40:] 截断，
+    显示窗口内的更早极点在浏览器上画不出来）。"""
+    pts = [{"time": f"2026-01-{d:02d}T00:00:00+00:00", "pole": 1.0 + d}
+           for d in range(1, 46)]  # 45 个 > 40 截断线
+    payload = {
+        "dataset": {"symbol": "AAA", "canonical_entity": "E", "timeframe": "1d"},
+        "summary": {},
+        "structure": {"reversal_points": pts, "segments": [], "envelopes": []},
+        "patterns": [],
+        "signals": [],
+    }
+    (run_dir / "datasets" / "AAA_1d.json").write_text(json.dumps(payload), encoding="utf-8")
+    out = kl.dataset_payload("run_x", "AAA_1d")
+    assert len(out["structure"]["reversal_points"]) == 45  # 修复前：40
