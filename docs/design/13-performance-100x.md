@@ -364,6 +364,36 @@ P0+P1 完成后 daily 已达 ~25–40s（7–11×）；P2 是典型日 100× 的
 
 **结论**：典型日（fred 无发布日 + yahoo 已收盘）数据段请求 249 → **4**（2 个 fail-open 序列）；L6 落地，P3 收 ccxt 段（L5）与全量轮口径。
 
+### 7.3.1 后续验收（2026-12-26 手动 daily 批次）
+
+原定「12-26 15:40 自然批次」验收，因**无 crontab/launchd 条目、loop 进程不在位**（12-25 两轮均为手动触发），改为 12-26 08:23 CST 手动 `./scripts/hourly_update.sh daily`（`DAILY_SOURCES` 默认 5 源，139 datasets，`finished_at 2026-12-26T00:30:06Z`，failed=0，数据段约 60s）。
+
+| 源 | skipped_fresh | fetch | 判定 |
+|---|---|---|---|
+| fred | **89** | 4（无日程归属，fail-open） | ✅ |
+| nyfed | 0 | 2 | ❌ 未 skip |
+| sosovalue | 0 | 15 | ❌ 未 skip |
+| treasury_fiscal | 0 | 8 | ❌ 未 skip |
+| yahoo | 0 | 21 | ⚠️ 见下 |
+
+`counts.skipped_fresh = 89`（原定标准 ≥112）。fred 89 条日志 `reason=release_lag`、coverage 正常读出 → **release-lag skip 机制本身工作正常**。
+
+**4 个 lag 源未 skip 的根因（cursor 条件，非代码缺陷）**：判定时刻 `now=2026-12-26T00:29`、`latest_possible = now−1d = 12-25T00:29`、`+1h 宽限 = 12-25T01:29`。逐条实测两个条件：
+
+| dataset | coverage | `coverage ≥ latest_possible` | `cursor ≤ latest_possible+1h` |
+|---|---|---|---|
+| nyfed_srf_usage | 2026-12-24 22:00 | False | **False** |
+| sosovalue_etf_us_btc_BTC | 2026-12-25 00:00 | False | **False** |
+| treasury_fiscal_dts_public_debt_cash_basis | 2026-12-26 00:29 | **True** | **False** |
+
+25 个 lag dataset 的 `checkpoint_before` 齐一为 `2026-12-25T08:16:03`——即 **§7.4 B1 验收时手工插入的那轮全量轮**（cursor 语义 = 最后成功 chunk 右界 = `job.end` = 批次墙钟，见 [cursor.py](file:///Users/horsenli/Works/ChronoForge/src/chronoforge/pipeline/cursor.py#L129-L130) `advance_cursor` new_cursor = chunk.end）。于是 cursor 被推到 08:16，比本轮 `latest_possible` 晚近 8 小时，1h 宽限必然拦下。treasury 的 coverage 条件已经 True，纯粹被 cursor 拖住。
+
+**这正是 §L6 ① cursor 条件写的安全语义在生效**（「上轮抓取不晚于窗口起点（+宽限），窗口内的发布才可能整段被 coverage 自证——skipped run 不推进 cursor，无此条件 skip 链可无限续命造成有界丢失」）。1h 宽限的前提是「cursor 每轮都被一次成功批次推进」，人工插一轮全量轮破坏了该偏序假设。**结论：安全语义正确，属验收时序污染，非缺陷。**
+
+- **yahoo 21 条同理**：`checkpoint_before = 2026-12-25T03:49:52`（P2 run2 那轮）——不属 A1 判据，留待 15:40 自然批次确认是否与 lag 源同根因（注：AAPL 单点手算 `C+3T > now` 为 True，即单条判据本应命中 skip，说明另有前置条件拦下，需下轮实证）；
+- **15:40 自然批次预期**：本轮已把 cursor 推到 `12-26T00:29`，次轮 `latest_possible+1h = 12-26T01:29` → cursor 条件恒过，回到宽限设计的原初场景（隔日批次节奏）；
+- **待办**：15:40 批次后复核 `var/run/last_batch_summary.json`——判据 = 4 个 lag 源（nyfed 2 + sosovalue 15 + treasury_fiscal 8 + treasury_refunding 1）进 `skipped_fresh`、`skipped_fresh ≥ 115`、failed=0。
+
 ## 7.4 P3 实施注记 — L5（2026-12-25）
 
 **范围（§4 L5 两个子项 + 分区键错位修复）**：
